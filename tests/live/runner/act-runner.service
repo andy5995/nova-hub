@@ -12,6 +12,12 @@ WorkingDirectory=/var/lib/gitea-runner
 ExecStart=/usr/local/bin/gitea-runner daemon --config /etc/act_runner/config.yaml
 Restart=on-failure
 RestartSec=30
+# Host mode runs the job's processes in this unit's cgroup. The default
+# KillMode=control-group would SIGTERM them directly on stop (live-rig run
+# 2912 died that way, "signal: terminated"); mixed signals only the runner,
+# which then waits up to shutdown_timeout for the job.
+KillMode=mixed
+TimeoutStopSec=2h5min
 # No PrivateTmp: the rig's lock and logs must be the same files an ssh-started
 # run sees.
 

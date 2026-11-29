@@ -49,6 +49,7 @@ systemctl daemon-reload
 systemctl enable act-runner.service
 
 if [ -f "$HOME_DIR/.runner" ]; then
+  echo "Restarting act-runner.service: a running job finishes first (up to 2h)."
   systemctl restart act-runner.service
   systemctl --no-pager --lines=5 status act-runner.service
 else

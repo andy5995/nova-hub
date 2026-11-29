@@ -8,8 +8,14 @@ runner:
   capacity: 1
   # Above the workflow's own timeout-minutes, which is what should fire.
   timeout: 2h
+  # A stop or restart (install.sh, upgrades) waits for the running job instead of
+  # cancelling it. Keep it at least `timeout`; act-runner.service's TimeoutStopSec
+  # is a little above it.
+  shutdown_timeout: 2h
   fetch_timeout: 5s
   fetch_interval: 10s
+  # No idle backoff (the 5s default is below fetch_interval and only logs a warning).
+  fetch_interval_max: 10s
   # Host mode only: never docker, whatever a workflow asks for.
   labels:
     - "novatest:host"
