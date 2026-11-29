@@ -167,7 +167,9 @@ def through_workos(client: TestClient, email: str) -> tuple[str, dict]:
 
     # The emulator signs in the user login_hint names (else its first user)
     # and redirects back, as AuthKit would once they had signed in.
-    back = httpx.get(authorize, params={"login_hint": email}, follow_redirects=False)
+    # Merge into the authorize query: httpx 0.29's params= replaces it (#202).
+    back = httpx.get(httpx.URL(authorize).copy_merge_params({"login_hint": email}),
+                     follow_redirects=False)
     assert back.status_code == 302
     callback = urlparse(back.headers["location"])
     assert callback.path == "/management/api/v1/auth/sso/callback"
