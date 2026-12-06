@@ -286,3 +286,28 @@ class TestFtnAddressesMoveOntoTheBbs:
         finally:
             con.close()
         assert rows == [(1, "135:135/20"), (2, "135:135/21")]
+
+
+class TestPacketLookupIndexes:
+    def test_upgrade_keeps_the_index_prod_was_given_by_hand(self, migrated_db):
+        """Prod got ix_packets_unprocessed by hand on 2026-12-06 (#186), before
+        c5e1a7d39f24 existed. The migration must take it as already there."""
+        cfg = _alembic_config(migrated_db)
+        command.downgrade(cfg, "a7c3e9d15b42")
+        engine = create_engine(f"sqlite:///{migrated_db}")
+        try:
+            with engine.begin() as conn:
+                conn.exec_driver_sql("CREATE INDEX ix_packets_unprocessed ON packets(id) "
+                                     "WHERE processed_at IS NULL")
+        finally:
+            engine.dispose()
+
+        command.upgrade(cfg, "head")
+
+        engine = create_engine(f"sqlite:///{migrated_db}")
+        try:
+            names = {i["name"] for i in inspect(engine).get_indexes("packets")}
+        finally:
+            engine.dispose()
+        assert {"ix_packets_unprocessed", "ix_packets_league_filename_dest",
+                "ix_packets_league_source"} <= names

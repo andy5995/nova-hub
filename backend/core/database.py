@@ -6,7 +6,7 @@ Handles database initialization and provides session dependencies for FastAPI.
 
 from typing import Generator, Optional
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import Session, sessionmaker
 
 # Database engine and session factory
@@ -94,3 +94,24 @@ def get_session() -> Session:
         raise RuntimeError("Database not initialized. Call init_database() first.")
 
     return SessionLocal()
+
+
+# Rows ANALYZE reads per index. Bounded so the pass holds the write lock for a
+# fraction of a second even on a DB that no longer fits in the page cache; 400
+# rows already put the planner right on prod's 478k-row packets table (#186).
+ANALYZE_LIMIT = 1000
+
+
+def refresh_planner_stats(db: Session) -> None:
+    """Give SQLite's query planner current statistics (sqlite_stat1).
+
+    Without them SQLite guesses from the shape of each index, and on prod it
+    guessed wrong: a three-column lookup went through a two-column index and
+    read every packet a board had ever been sent (#186). The hub runs this at
+    startup and daily, because the right plan moves as the tables grow.
+    """
+    if db.get_bind().dialect.name != "sqlite":
+        return
+    db.execute(text(f"PRAGMA analysis_limit={ANALYZE_LIMIT}"))
+    db.execute(text("ANALYZE"))
+    db.commit()
