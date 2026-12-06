@@ -19,6 +19,9 @@
 #                          false where the fleet's caddy role owns it (#126).
 #   nova_hub_manage_dosemu: Install dosemu2 here (default: true). false where
 #                          the fleet's dosemu role pins and holds it (#126).
+#   nova_hub_manage_node:  Install Node.js and pnpm here (default: true). false
+#                          where the fleet's nodesource role owns /usr/bin/node
+#                          and /usr/bin/pnpm (lime/ansible#19).
 #   first_run:             Create admin user (default: false)
 #   nova_hub_admin_password: Initial admin password (RECOMMENDED on first_run).
 #                            If omitted a random one is generated and written
@@ -39,6 +42,7 @@
       nova_hub_version: "{{ nova_hub_branch }}"
       nova_hub_manage_caddy: true
       nova_hub_manage_dosemu: true
+      nova_hub_manage_node: true
       nova_hub_pnpm_version: "10.28.0"
       first_run: false
 
@@ -150,29 +154,37 @@
         changed_when: "'Installed' in python_install.stderr"
 
       # ── Node.js and pnpm (for frontend build) ───────────────────
-      - name: Install Node.js via nodesource
-        ansible.builtin.shell:
-            cmd: curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
-        args:
-            creates: /usr/bin/node
+      # Off where the fleet's nodesource role owns the system Node line and a
+      # pinned /usr/bin/pnpm (all three nova hosts, lime/ansible#19). Keep
+      # nova_hub_pnpm_version, that role's nodesource_pnpm_version and
+      # frontend/package.json's packageManager on the same pnpm.
+      - name: Node.js and pnpm
+        when: nova_hub_manage_node | bool
+        block:
+          - name: Install Node.js via nodesource
+            ansible.builtin.shell:
+                cmd: curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+            args:
+                creates: /usr/bin/node
 
-      - name: Install Node.js package
-        ansible.builtin.apt:
-            name: nodejs
-            state: present
+          - name: Install Node.js package
+            ansible.builtin.apt:
+                name: nodejs
+                state: present
 
-      # Pinned: an unpinned install picked up pnpm 12 on a fresh host, which
-      # refuses the lockfile's build scripts (esbuild, vue-demi) outright, while
-      # every working host builds with 10. Move it on every host together.
-      - name: Read the installed pnpm version
-        ansible.builtin.command: pnpm -v
-        register: pnpm_installed
-        changed_when: false
-        failed_when: false
+          # Pinned: an unpinned install picked up pnpm 12 on a fresh host, which
+          # refuses the lockfile's build scripts (esbuild, vue-demi) outright,
+          # while every working host builds with 10. Move it on every host
+          # together.
+          - name: Read the installed pnpm version
+            ansible.builtin.command: pnpm -v
+            register: pnpm_installed
+            changed_when: false
+            failed_when: false
 
-      - name: Install pnpm {{ nova_hub_pnpm_version }}
-        ansible.builtin.command: npm install -g pnpm@{{ nova_hub_pnpm_version }}
-        when: pnpm_installed.rc != 0 or pnpm_installed.stdout | trim != nova_hub_pnpm_version
+          - name: Install pnpm {{ nova_hub_pnpm_version }}
+            ansible.builtin.command: npm install -g pnpm@{{ nova_hub_pnpm_version }}
+            when: pnpm_installed.rc != 0 or pnpm_installed.stdout | trim != nova_hub_pnpm_version
 
       # ── dosemu2 ─────────────────────────────────────────────────
       # Was six hand-picked .deb URLs, which froze this host on whatever
