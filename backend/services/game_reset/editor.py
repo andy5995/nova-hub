@@ -55,6 +55,14 @@ _PAUSED = re.compile(r"»>Paused<«")
 _DATE_PROMPT = re.compile(r"^(?P<part>Day|Month|Year) \(\d+; \d+\)\s*$")
 _ASK_RESET = re.compile(r"reset the Game", re.I)
 _ASK_LEAGUE_WIDE = re.compile(r"league-wide reset", re.I)
+# What BRE and FE print once the league-wide answer is taken: "Your BRE game has
+# been reset...Thank you!", "...Falcon's Eye game has been reset...".
+RESET_DONE = re.compile(r"game has been reset", re.I)
+# dosemu sometimes swallows the key that answers the league-wide question, as it
+# does a lone ESC, and RESET then waits on it for good (#201). Press again if
+# nothing has come of a press within ANSWER_WAIT seconds, up to ANSWER_TRIES times.
+ANSWER_TRIES = 6
+ANSWER_WAIT = 5.0
 
 # How a choice reads on the page where it differs from the catalogue's name.
 _SHOWN = {("sabre", "U"): "User Select/Original Setting"}
@@ -164,6 +172,16 @@ class EditorDriver:
             if time.time() > deadline:
                 raise EditorError(f"timed out waiting for {what}; the screen ends "
                                   f"{_last_line(self.screen)!r}")
+
+    def _answered(self) -> bool:
+        """Whether RESET took the league-wide answer: it says so, or exits."""
+        deadline = time.time() + min(ANSWER_WAIT, self.step_timeout)
+        while True:
+            if self.s.closed or RESET_DONE.search(self.screen):
+                return True
+            if time.time() > deadline:
+                return False
+            self.s.pump(0.3)
 
     def _press(self, keys: str, note: Optional[str] = None):
         if note:
@@ -306,4 +324,12 @@ class EditorDriver:
             raise EditorError("the editor didn't close on ESC")
         self.stage = "league-wide"
         self._wait("the league-wide question", lambda s: _ASK_LEAGUE_WIDE.search(s), 60)
-        self._press("Y", "league-wide reset? Y")
+        for attempt in range(1, ANSWER_TRIES + 1):
+            self._press("Y", "league-wide reset? Y" if attempt == 1
+                        else f"league-wide reset? Y (again: try {attempt})")
+            if self._answered():
+                break
+        else:
+            raise EditorError(f"the game didn't take the league-wide answer in "
+                              f"{ANSWER_TRIES} presses; the screen ends "
+                              f"{_last_line(self.screen)!r}")
