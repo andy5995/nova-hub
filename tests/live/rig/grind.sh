@@ -15,7 +15,8 @@
 # so it can be read at any point without waiting for the end.
 set -uo pipefail
 
-SPIKES=/home/lime/novatest-spikes
+# The spike scripts live on novatest-hl under lime's home; override if moved (#184).
+SPIKES=${NOVATEST_SPIKES:-/home/lime/novatest-spikes}
 CONF=$SPIKES/conf/vgaterm.conf
 WORK=/tmp/grind
 USER_NAME=novahub-t
