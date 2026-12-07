@@ -7,6 +7,96 @@ per change; a release gathers them here.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-07
+
+### Changed
+- **FastAPI 0.165 and Starlette 1.10** (#187, Renovate #182). The API specs in
+  `docs/` gain the `ctx` and `input` fields of a validation error.
+- **The league page shows a reset while it runs** (#188). Before, its Hub's Game
+  card showed only "Waiting for its first reset" or "Ready", however a reset
+  was going.
+  - A badge says a reset, rules change, freeze, thaw or setup is under way.
+  - The card shows the reset's steps as they run, with a link to the Game
+    reset page.
+  - The page notices one started elsewhere within 15 s.
+  - When it ends, the page reloads the game, the reset history and the members.
+- **The hub deletes delivered Immortal Barons packet rows**, not just their
+  files, after the new `[processing] packet_retention_days` (default 14)
+  (#210).
+  - An IB league writes a row per board for every broadcast; on prod that was
+    451k of the 478k packet rows after 40 days.
+  - A row still waiting for its board is kept however old, and so is any row
+    that an attack or traffic sighting, a realm name or a game's settings point
+    at.
+  - IB packet files now age out on the same window instead of `retention_days`.
+  - On a copy of prod's database, the first pass deletes 268k rows in 7 s. A
+    VACUUM afterwards (`purge_retention.py --vacuum`) takes the file from
+    412 MB to 198 MB.
+- **Old processing runs are kept as daily counts** (#223). A run older than the
+  new `[processing] run_history_days` (default 90) is counted into
+  `processing_run_days` and then deleted.
+  - There is one row per day for the hub and one per league the run worked on.
+  - The Processing page says how many runs in its window are counted by day only.
+  - The league page's run count includes them.
+  - Movement items outlive their run, unlinked.
+  - Packets forget the run.
+  - A run that a game reset points at is kept.
+- **Generated-file rows go once retention has dropped their bodies** (#223),
+  at `retention_days`. Until now the row stayed for good, saying only a name
+  and a size: about 950 more a day.
+- **A processing run records which leagues it worked on** (#223), in
+  `processing_run_leagues`. A sysop's view of runs, the runs list's league
+  column and the league page's count used to read this from the run's packets
+  and file rows, which retention now deletes first. Migration `d8a2f4b61c37`
+  fills it in for past runs from those same packets and file rows.
+- On a copy of prod's database, the migration takes 2 s, and the first pass
+  rolls up 13,918 runs and deletes 205,792 file rows in 14 s. A VACUUM
+  afterwards takes the file to 166 MB, down from 198 MB with #222 alone.
+- **`nova_hub_manage_node: false` hands Node.js and pnpm to the fleet**
+  (lime/ansible#19), like `nova_hub_manage_caddy` and `nova_hub_manage_dosemu`.
+  The fleet's nodesource role installs the same NodeSource 22 line and a
+  pinned `/usr/bin/pnpm` on all three nova hosts. `frontend/package.json` now
+  names `pnpm@10.28.0` as its `packageManager`, the version both pin.
+
+### Fixed
+- **The hub no longer reads whole tables as Immortal Barons packets pile up**
+  (#186). On 2026-12-06 prod spent about 85% of its time waiting on the disk:
+  processing runs had grown from 2 s to 40 s, and clients waited up to a minute
+  per request. Three new indexes on `packets` cover the per-board packet lookup
+  behind every download, each processing run's unprocessed packets, and the
+  league status page's per-board history. League pages are 10x faster on a
+  copy of prod's database.
+- **The hub keeps SQLite's query-planner statistics current** (#186). It runs a
+  bounded `ANALYZE` at startup and daily, after the retention pass. Without statistics SQLite
+  had picked the wrong index for the per-board lookup. Migration
+  `c5e1a7d39f24` runs it once as well.
+- **A BRE or FE reset no longer hangs on "league-wide reset?"** (#201). dosemu
+  sometimes swallows the key that answers it, as it does a lone ESC, and RESET
+  then waited until the job gave up and restored the game ("the game didn't
+  exit after the league-wide question"). The hub now presses again until the
+  game says it has been reset, up to six times. New-league setup and image
+  trials answer the same question the same way.
+- **A member's Immortal Barons broadcast no longer stays in `packets/outbound`
+  for ever** (#210). Retention kept any file that an undelivered row named, and
+  the hub's own row for a broadcast is never downloaded, because the hub's game
+  takes its copy from inbound. So every file a member broadcast was kept.
+- **`deploy.sh` says which tool is missing** (#212). With no pnpm or uv found it
+  exited 1 with no message; it now stops with `STOP: no pnpm on this host`.
+- **`deploy.sh --here` no longer removes packages the lock lacks** (#215). On
+  novahub-hl that took out the DataTruss telemetry wrapper the hub's unit
+  starts from, so the next restart failed. Dev's venv is now synced without
+  removing anything, and lists what is kept that `uv.lock` doesn't have.
+
+### Security
+- **A link the hub builds no longer depends on Starlette to refuse a malformed
+  `Host` header** (#187). Starlette 1.x replaces such a header with the
+  server's own address, so a claim, re-link or sign-in link would have carried
+  `127.0.0.1:8000`; the hub now reads the header as sent and answers 400.
+- **The check that every Management API route needs a session or is listed as
+  public sees the routes again** (#187). FastAPI 0.165 holds included routers
+  as one entry, so the check found no routes and passed on nothing; it now
+  walks them as served and fails if it finds fewer than 80.
+
 ## [0.13.1] - 2026-11-12
 
 ### Added

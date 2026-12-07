@@ -1,6 +1,6 @@
 # Nova Hub - Management API
 
-**Version:** 0.13.1
+**Version:** 0.14.0
 
 
 # Management API for Sysop Administration
