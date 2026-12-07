@@ -51,6 +51,10 @@ class ProcessingConfig(BaseModel):
     # are kept. 0 disables the pass. See backend/services/retention_service.py.
     retention_days: int = 30
     retention_batch_size: int = 500
+    # Days to keep a delivered Immortal Barons packet, its row and its file
+    # (#210). A packet still waiting for its board is kept however old. 0 keeps
+    # them all. retention_days 0 turns this off too.
+    packet_retention_days: int = 14
 
 
 class DosemuConfig(BaseModel):

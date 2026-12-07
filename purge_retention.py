@@ -25,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from backend.core.config import init_config
 from backend.core.database import get_session, init_database
-from backend.services.retention_service import RetentionService
+from backend.services.retention_service import RetentionService, _hub
 
 
 def _mb(n: int) -> str:
@@ -45,6 +45,10 @@ def _report(result: dict, verb: str) -> None:
     if "log_files" in result:
         print(f"  {'run logs':<32} {result['log_files']:>8} files {_mb(result['log_bytes']):>10}"
               f"   {verb.replace('cleared', 'deleted')}")
+    if "packet_rows" in result:
+        print(f"  {'Immortal Barons packet rows':<32} {result['packet_rows']:>8} rows "
+              f"{'':>10}   {verb.replace('cleared', 'deleted')} "
+              f"(delivered, over {result['packet_days']} days)")
     if "packet_files" in result:
         print(f"  {'Immortal Barons packet files':<32} {result['packet_files']:>8} files "
               f"{_mb(result['packet_bytes']):>10}   {verb.replace('cleared', 'deleted')}")
@@ -72,6 +76,8 @@ def main() -> int:
             a.days if a.days is not None else config.processing.retention_days,
             a.batch_size or config.processing.retention_batch_size,
             data_dir=config.server.data_dir,      # the dosemu logs tier, as the hub's own pass
+            packet_days=config.processing.packet_retention_days,
+            hub=_hub(config),
         )
         if a.dry_run:
             _report(service.preview(), "would be cleared")
