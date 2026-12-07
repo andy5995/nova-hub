@@ -21,6 +21,12 @@ current.json's trunk as the upgrade:
 
 When the release and trunk speak the same protocol (after a release that
 carries the bump) there is no bump to cross, and the scenarios skip.
+
+A fresh league already has packets in held/ before any upgrade: what a board
+sent before it took the Coordinator's rules, which IB holds by design until
+HeldPacketDays expires them (#148). Those are in the release's protocol. The
+scenarios check that, note them as the baseline, and judge only what is held
+on top of it.
 """
 import datetime as dt
 import os
@@ -74,18 +80,51 @@ def _everything_held(league) -> str:
     return "\n".join(lines)
 
 
+def _games(league) -> dict:
+    return {"hub": league, **{f"board {i:02d}": b for i, b in league.boards.items()}}
+
+
+def _baseline(league, old) -> dict:
+    """What a settled league holds before any upgrade, by game: the files.
+
+    Only the rules holds every fresh league starts with (#148), so nothing in
+    another protocol than the release's. A protocol hold here would mean the
+    league was crossing a bump before the scenario began."""
+    from rig.ib_builds import protocol
+
+    release = protocol(old.commit)
+    base = {}
+    for where, game in _games(league).items():
+        held = game.held()
+        if release is not None:
+            assert all(h.protocol == release for h in held), (
+                f"{where} holds packets in another protocol than the release's {release} "
+                f"before the upgrade:\n{_everything_held(league)}")
+        base[where] = {h.file for h in held}
+    return base
+
+
+def _since(base, where, game) -> list:
+    """What `game` holds now that it did not at the baseline."""
+    return [h for h in game.held() if h.file not in base[where]]
+
+
+def _nothing_new_held(league, base) -> bool:
+    return all(_since(base, where, game) == [] for where, game in _games(league).items())
+
+
 async def test_without_a_freeze_a_staggered_upgrade_strands_the_old_packets(ib_upgrade_league,
                                                                              ib_upgrade):
     old, new = ib_upgrade
     league = ib_upgrade_league
     league.settle(SETTLES_WITHIN)
-    assert league.held() == [], _everything_held(league)
+    base = _baseline(league, old)
 
     # The hub goes first, as Andy's note has it. Its game now holds what the
     # boards send, and the boards hold what it sends.
     league.upgrade_hub(new)
     _round(league)
-    hub_held = league.held()
+    hub_held = _since(base, "hub", league)
     old_protocol = {h.protocol for h in hub_held}
     if not hub_held:
         pytest.skip(f"{old.version} and {new.version} speak one protocol: the hub held nothing")
@@ -93,7 +132,8 @@ async def test_without_a_freeze_a_staggered_upgrade_strands_the_old_packets(ib_u
     old_protocol = old_protocol.pop()
     assert {h.from_board for h in hub_held} == {b.name for b in league.boards.values()}, (
         _everything_held(league))
-    sent_down = {h.protocol for b in league.boards.values() for h in b.held()}
+    sent_down = {h.protocol for i, b in league.boards.items()
+                 for h in _since(base, f"board {i:02d}", b)}
     assert sent_down and old_protocol not in sent_down, (
         f"the boards should hold the hub's new-format packets:\n{_everything_held(league)}")
     new_protocol = sent_down.pop()
@@ -148,6 +188,7 @@ async def test_a_freeze_carries_the_league_across_the_protocol_bump(ib_upgrade_l
     old, new = ib_upgrade
     league = ib_upgrade_league
     league.settle(SETTLES_WITHIN)
+    base = _baseline(league, old)
     b2 = league.boards[2]
     player = Player(old.binary, b2.data, "Survivor")
     try:
@@ -196,8 +237,7 @@ async def test_a_freeze_carries_the_league_across_the_protocol_bump(ib_upgrade_l
         assert b.version and b.version.startswith(_number(new)), (
             f"board {index:02d} reports {b.version}, not {_number(new)}")
         assert b.quiet_since, f"board {index:02d} did not report quiet on the new build"
-    assert league.held() == [] and all(b.held() == [] for b in league.boards.values()), (
-        _everything_held(league))
+    assert _nothing_new_held(league, base), _everything_held(league)
 
     thaw = perform.start_order(hub.db, row, "thaw", row.full_id, "rig", league.config)
     await perform.run_job(thaw.id, league.config)
@@ -216,6 +256,6 @@ async def test_a_freeze_carries_the_league_across_the_protocol_bump(ib_upgrade_l
         assert b.last_packet and b.last_packet >= thawed, (
             f"the hub has not heard from board {index:02d} since the thaw ({b.last_packet})")
         assert not b.protocol_held
-    assert league.held() == [] and all(b.held() == [] for b in league.boards.values()), (
-        f"the freeze should have left nothing held:\n{_everything_held(league)}")
+    assert _nothing_new_held(league, base), (
+        f"the freeze should have left nothing new held:\n{_everything_held(league)}")
     assert "Keepsake" in b2.turns_left(), f"board 02 lost its realm:\n{b2.planetary_log()}"
