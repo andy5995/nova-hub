@@ -722,6 +722,8 @@ export interface ProcessingRunSummary {
   failed: number
   running: number
   problems: number
+  // Runs in the window that retention has counted by day only (#223).
+  rolled_up: number
 }
 
 export const processingApi = {
@@ -745,7 +747,7 @@ export const processingApi = {
 // and the sysop judges it.
 export interface Movement {
   id: number
-  processing_run_id: number
+  processing_run_id: number | null
   league_id: number | null
   league_name: string | null
   occurred_at: string | null

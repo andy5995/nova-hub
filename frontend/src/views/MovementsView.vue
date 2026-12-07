@@ -262,9 +262,11 @@ watch([days, leagueId, direction, itemType, node], load)
                     <td class="font-mono">{{ m.src_node ?? '?' }} &rarr; {{ m.dst_node ?? '?' }}</td>
                     <td class="font-mono text-right">{{ m.size_after ?? '-' }}</td>
                     <td>
-                      <router-link :to="`/processing/${m.processing_run_id}`" class="run-link">
+                      <router-link v-if="m.processing_run_id" :to="`/processing/${m.processing_run_id}`"
+                                   class="run-link">
                         #{{ m.processing_run_id }}
                       </router-link>
+                      <span v-else class="text-muted" title="Run rolled up by retention">-</span>
                     </td>
                   </tr>
                 </tbody>

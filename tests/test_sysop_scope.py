@@ -32,6 +32,7 @@ from backend.models.database import (
     Packet,
     ProcessingRun,
     ProcessingRunFile,
+    ProcessingRunLeague,
     SequenceAlert,
     SysopUser,
 )
@@ -73,7 +74,7 @@ def world():
     db.add(FtnAddress(client_id=bravo.id, address="9:9/9"))  # Bravo's, used in no league
 
     # Runs are hub-wide, as the processing service makes them: no league_id.
-    # Which leagues a run touched is in its packets and files.
+    # Which leagues a run worked on it records as it finishes (#223).
     run_bre = ProcessingRun(status="completed", dosemu_log="BRE transcript")
     run_fe = ProcessingRun(status="completed", dosemu_log="FE transcript")
     db.add_all([run_bre, run_fe])
@@ -93,6 +94,9 @@ def world():
     packet("555B0203.001", bre, "02", "03", run_bre)  # Alpha -> Bravo
     packet("555B0301.001", bre, "03", "01", run_bre)  # Bravo -> hub
     packet("777F0201.001", fe, "02", "01", run_fe)    # Charlie -> hub (index 02!)
+    db.add_all([ProcessingRunLeague(processing_run_id=run_bre.id, league_id=bre.id),
+                ProcessingRunLeague(processing_run_id=run_bre.id, league_id=fe.id),
+                ProcessingRunLeague(processing_run_id=run_fe.id, league_id=fe.id)])
     packet("777F0501.001", fe, "05", "01")            # Alpha's history in 777F
 
     def alert(league, src, dst):

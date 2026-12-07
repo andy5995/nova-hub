@@ -55,6 +55,9 @@ class ProcessingConfig(BaseModel):
     # (#210). A packet still waiting for its board is kept however old. 0 keeps
     # them all. retention_days 0 turns this off too.
     packet_retention_days: int = 14
+    # Days of processing runs to keep one by one. Older runs are counted into
+    # one row per day (and per league), then deleted (#223). 0 keeps them all.
+    run_history_days: int = 90
 
 
 class DosemuConfig(BaseModel):

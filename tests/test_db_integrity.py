@@ -5,6 +5,7 @@ row pointing at nothing fails instead of quietly orphaning it. These run on
 that engine: deleting a league or a BBS has to clear everything that names
 it first.
 """
+import datetime
 import sqlite3
 import sys
 from pathlib import Path
@@ -24,7 +25,8 @@ from backend.core.security import get_current_user, require_admin
 from backend.models.database import (
     AttackSighting, AuditEvent, Base, Client, ClientLeaguePoll, GameImage, GameReset, League,
     LeagueGame, LeagueGameSettings, LeagueMembership, Packet, ProcessingRun, ProcessingRunFile,
-    ProcessingRunItem, RealmName, SequenceAlert, SysopUser, TrafficSighting,
+    ProcessingRunDay, ProcessingRunItem, ProcessingRunLeague, RealmName, SequenceAlert,
+    SysopUser, TrafficSighting,
 )
 
 LEAGUES = "/management/api/v1/leagues"
@@ -116,6 +118,10 @@ def _a_league_with_everything(db):
                           direction="in", item_type="Report"),
         ProcessingRunFile(processing_run_id=run.id, league_id=league.id,
                           file_type="score", filename="SCORES.TXT"),
+        ProcessingRunLeague(processing_run_id=run.id, league_id=league.id),
+        ProcessingRunDay(day=datetime.date(2026, 1, 1), league_id=league.id, runs=1, completed=1,
+                         failed=0, problems=0, packets_processed=0, packets_failed=0,
+                         packets_unconsumed=0, packets_quarantined=0),
         ClientLeaguePoll(client_id=board.id, league_id=league.id),
         RealmName(league_id=league.id, planet=2, letter="A", name="Realm", packet_id=mine.id),
         # Another league's realm, named in this league's packet: it goes with the packet.

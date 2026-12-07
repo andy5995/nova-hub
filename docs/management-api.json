@@ -4575,8 +4575,15 @@
             "title": "Phase"
           },
           "processing_run_id": {
-            "title": "Processing Run Id",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Processing Run Id"
           },
           "size_after": {
             "anyOf": [
@@ -4614,7 +4621,6 @@
         },
         "required": [
           "id",
-          "processing_run_id",
           "direction",
           "item_type"
         ],
@@ -5428,6 +5434,12 @@
           "problems": {
             "description": "Failed, or left packets unconsumed or quarantined",
             "title": "Problems",
+            "type": "integer"
+          },
+          "rolled_up": {
+            "default": 0,
+            "description": "Runs in the window too old to list one by one: retention has counted them by day (run_history_days). Not in the other counts, which are what the list shows",
+            "title": "Rolled Up",
             "type": "integer"
           },
           "running": {

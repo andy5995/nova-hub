@@ -344,6 +344,11 @@ class ProcessingService:
             run.status = "failed"
             run.error_message = str(e)
 
+        # Which leagues the run worked on, kept with the run: its packets and
+        # file rows are deleted by retention long before it is (#223).
+        from backend.models.database import ProcessingRunLeague
+        self.db.add_all(ProcessingRunLeague(processing_run_id=run.id, league_id=lid)
+                        for lid in sorted({v for v in league_of_group.values() if v}))
         self.db.commit()
 
         # Retire what is no longer missing before looking for what is. Until

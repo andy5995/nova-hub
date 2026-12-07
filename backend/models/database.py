@@ -12,6 +12,7 @@ import bcrypt
 from sqlalchemy import (
     Boolean,
     Column,
+    Date,
     DateTime,
     ForeignKey,
     Index,
@@ -525,7 +526,9 @@ class ProcessingRunItem(Base):
     )
 
     id = Column(Integer, primary_key=True, index=True)
-    processing_run_id = Column(Integer, ForeignKey("processing_runs.id"), nullable=False, index=True)
+    # Unset once retention has rolled the run up into processing_run_days
+    # (#223): the item outlives its run, which is the point of this table.
+    processing_run_id = Column(Integer, ForeignKey("processing_runs.id"), nullable=True, index=True)
     league_id = Column(Integer, ForeignKey("leagues.id"), nullable=True)
 
     # When the run that carried this item started. Denormalised from the run so
@@ -541,6 +544,52 @@ class ProcessingRunItem(Base):
     phase = Column(String(60), nullable=True)
 
     run = relationship("ProcessingRun", back_populates="items")
+
+
+class ProcessingRunLeague(Base):
+    """A league a processing run worked on (#223).
+
+    A run processes every league with work at once, so its own league_id is
+    unset. Which leagues it was in used to be read back from the packets it
+    carried and the files it made, but retention deletes both long before the
+    run itself goes: an IB league's packets after 14 days, every file row after
+    30. So the run says which leagues it worked on, here, when it finishes.
+    """
+
+    __tablename__ = "processing_run_leagues"
+
+    processing_run_id = Column(Integer, ForeignKey("processing_runs.id", ondelete="CASCADE"),
+                               primary_key=True)
+    league_id = Column(Integer, ForeignKey("leagues.id", ondelete="CASCADE"),
+                       primary_key=True, index=True)
+
+
+class ProcessingRunDay(Base):
+    """One day's processing runs, counted, once the runs themselves are gone (#223).
+
+    Retention rolls a run older than `[processing] run_history_days` into the
+    row for its day: one row with no league for the whole hub, which counts each
+    run once, and one row for each league the run worked on. A run in two
+    leagues counts in both of theirs.
+    """
+
+    __tablename__ = "processing_run_days"
+    __table_args__ = (
+        Index("ix_processing_run_days_day_league", "day", "league_id"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    day = Column(Date, nullable=False)
+    league_id = Column(Integer, ForeignKey("leagues.id", ondelete="CASCADE"), nullable=True)
+    runs = Column(Integer, nullable=False, default=0)
+    completed = Column(Integer, nullable=False, default=0)
+    failed = Column(Integer, nullable=False, default=0)
+    # Failed, or left packets unconsumed or quarantined: the console's filter.
+    problems = Column(Integer, nullable=False, default=0)
+    packets_processed = Column(Integer, nullable=False, default=0)
+    packets_failed = Column(Integer, nullable=False, default=0)
+    packets_unconsumed = Column(Integer, nullable=False, default=0)
+    packets_quarantined = Column(Integer, nullable=False, default=0)
 
 
 class AttackSighting(Base):
