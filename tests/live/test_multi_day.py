@@ -283,8 +283,8 @@ async def test_an_uncollected_packet_is_rewritten_in_place(pristine):
     before = path.read_bytes()
 
     # Same game day, more traffic, packet deliberately left in place.
-    node_rig.run(LEAGUE, hub_node, "REQUEST", tag="ip2", date=DAY1)
-    node_rig.run(LEAGUE, hub_node, "OUTBOUND", tag="ip3", date=DAY1)
+    # REQUEST then OUTBOUND, each checked and tried again if it did nothing (#201).
+    node_rig.force_packet(LEAGUE, hub_node, "REQUEST", tag="ip2", date=DAY1)
 
     after_names = node_rig.outbound(LEAGUE, hub_node)
     assert name in after_names, (

@@ -5,7 +5,9 @@ them through sudo. Everything a scenario needs from a node is here: make it
 produce a packet, hand it one, see what it emitted.
 """
 import getpass
+import re
 import subprocess
+import time
 from pathlib import Path
 
 from rig.layout import (
@@ -27,6 +29,33 @@ def _sudo(node: Node, *args) -> list:
     if node.user == getpass.getuser():
         return list(args)
     return ["sudo", "-u", node.user, "--", *args]
+
+
+# BRE refuses a game run whose clock reads earlier than the time it stored on
+# the last one -- "Computer Clock has been tampered with", or just an exit, if
+# the screen capture misses the line -- and it compares to a fraction of a
+# second. A fresh dosemu's clock starts from the host's truncated to the whole
+# second, so up to a second behind. A run started within a second of the last
+# one ending can read an earlier time than the last one stored, and does nothing
+# (#201). Measured on the rig on 2026-12-07: DOS clock set to the start of the
+# second the PLANETARY ended in, 1 refusal in 8 (it had ended at .83); set to
+# the next second, 0 in 8. SCORES, ROUTEINFO and BBSINFO don't check.
+#
+# The hub's own runs are minutes apart. Only the rig fires turns back to back.
+CLOCK_STEP = 1.1
+_last_run: dict = {}
+
+
+def clock_step(install: Path):
+    """Wait until the last game run on this install is a clock step behind."""
+    wait = _last_run.get(install, 0.0) + CLOCK_STEP - time.monotonic()
+    if wait > 0:
+        time.sleep(wait)
+
+
+def ran(install: Path):
+    """Note that a game run on this install has just ended."""
+    _last_run[install] = time.monotonic()
 
 
 def run(league: League, node: Node, command: str = "PLANETARY",
@@ -74,11 +103,15 @@ def run(league: League, node: Node, command: str = "PLANETARY",
         "(t / 'inuse.flg').unlink(missing_ok=True);"
         "print(rc)"
     )
-    result = subprocess.run(
-        _sudo(node, str(VENV_PYTHON), "-c", script),
-        cwd=str(Path(__file__).resolve().parents[1]),
-        capture_output=True, text=True,
-    )
+    clock_step(install)
+    try:
+        result = subprocess.run(
+            _sudo(node, str(VENV_PYTHON), "-c", script),
+            cwd=str(Path(__file__).resolve().parents[1]),
+            capture_output=True, text=True,
+        )
+    finally:
+        ran(install)
     if result.returncode != 0:
         raise RuntimeError(
             f"could not run {command} on {league.league_id} node {node.index}: "
@@ -133,8 +166,9 @@ def force_packet(league: League, node: Node, kind: str = "REQUEST",
 
     PASS `date` WHENEVER THE INSTALL HAS BEEN ADVANCED BY A DATED RUN -- it must
     be the same game day. Going back in time is not a soft failure: the game
-    prints nothing at all and exits, so this returns a transcript that is pure
-    dosemu banner and no packet appears, with nothing anywhere saying why.
+    prints nothing at all and exits, leaving a transcript that is pure dosemu
+    banner and no packet. This now raises when either step prints nothing of
+    its own (#201), but the error can't tell a missing date from a dud run.
     Measured on 900B node 02 on 2026-10-26, after a PLANETARY dated 20261027:
 
         undated REQUEST+OUTBOUND  ->  no packet, 2127-byte transcript
@@ -146,8 +180,57 @@ def force_packet(league: League, node: Node, kind: str = "REQUEST",
     """
     kind = kind.upper()
     assert kind in ("REQUEST", "RECON"), f"unknown traffic generator {kind!r}"
-    run(league, node, kind, tag=f"{tag}_{kind.lower()}", date=date)
-    return run(league, node, "OUTBOUND", tag=f"{tag}_outbound", date=date)
+    _run_until(league, node, kind, f"{tag}_{kind.lower()}", date, QUEUED[kind])
+    return _run_until(league, node, "OUTBOUND", f"{tag}_outbound", date, PACKED)
+
+
+# What each step prints when it has done its job, the same in BRE and FE. A run
+# that never got going prints the dosemu banner and nothing of the game's (#201).
+QUEUED = {"REQUEST": b"recon requests created", "RECON": b"Global recons created"}
+PACKED = b"Outbound mail for"
+TRIES = 2
+
+
+def _run_until(league: League, node: Node, command: str, tag: str, date: str,
+               marker: bytes) -> Path:
+    """Run a batch command, and again if its transcript lacks `marker`.
+
+    Now and then a run under dosemu does nothing: on 2026-12-07 a forced REQUEST
+    on 900B node 02 wrote no packet and the next one wrote the packet this one
+    should have (#201). CLOCK_STEP removes the cause found so far; this is the
+    backstop, and it names the transcript if something else turns up. A second
+    try is safe because these commands read no keys, so nothing queued by an
+    extra run can be taken by a later prompt, and a duplicate REQUEST or RECON
+    only queues traffic the same OUTBOUND packs.
+
+    Each try gets its own transcript, so the failed one is still there to read.
+    """
+    seen = []
+    for attempt in range(1, TRIES + 1):
+        log = run(league, node, command,
+                  tag=tag if attempt == 1 else f"{tag}_try{attempt}", date=date)
+        text = _read_log(node, log)
+        if marker in text:
+            return log
+        seen.append((log, text))
+    tails = "\n".join(
+        f"--- {log} ({len(text)} bytes) ends:\n{_tail(text)}" for log, text in seen)
+    raise RuntimeError(
+        f"{command} on {league.league_id} node {node.index} printed no "
+        f"{marker.decode()!r} in {TRIES} tries"
+        + ("" if date else "; if the install was advanced by a dated run, pass "
+           "that date") + f"\n{tails}")
+
+
+def _read_log(node: Node, log: Path) -> bytes:
+    result = subprocess.run(_sudo(node, "cat", str(log)), capture_output=True)
+    return result.stdout
+
+
+def _tail(text: bytes, lines: int = 6) -> str:
+    plain = re.sub(rb"\x1b\[[0-9;?]*[A-Za-z]", b"", text).replace(b"\r", b"\n")
+    kept = [line for line in plain.decode("cp437", "replace").split("\n") if line.strip()]
+    return "\n".join(kept[-lines:])
 
 
 def take_outbound(league: League, node: Node):

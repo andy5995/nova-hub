@@ -27,6 +27,7 @@ from sr_harness import Install, bre
 from sr_harness.bre import parse_status  # noqa: F401  (re-exported)
 
 from rig.layout import DOSEMU_CONF, LOGS, VENV_PYTHON, League, Node
+from rig.node import clock_step, ran
 
 # The BBS user name in the door file should be UNIQUE ACROSS THE LEAGUE. When
 # duplicate checking is on -- it is a league setting, page 2 of the configuration
@@ -191,6 +192,9 @@ def visit(league: League, node: Node, realm: str = None, user: str = None,
         "read_messages": read_messages,
         "transcript": str(log),
     }
+    # The same clock race as node.run's (#201): a session started within a
+    # second of the last run on this install can be refused as a time warp.
+    clock_step(install)
     try:
         result = subprocess.run(
             _sudo(node, str(VENV_PYTHON), "-m", "rig.player", json.dumps(plan)),
@@ -198,6 +202,7 @@ def visit(league: League, node: Node, realm: str = None, user: str = None,
             capture_output=True, text=True, timeout=timeout,
         )
     except subprocess.TimeoutExpired:
+        ran(install)
         # A killed session leaves the game's mutex behind, and then every later
         # run on this install exits 1 having printed nothing about why -- so one
         # hung walk would fail every test after it. Clear it, and say where the
@@ -211,6 +216,7 @@ def visit(league: League, node: Node, realm: str = None, user: str = None,
             f"finish within {timeout}s -- most likely an unanswered prompt.\n"
             f"--- last of the transcript ---\n{tail.stdout}"
         ) from None
+    ran(install)
     marker = "##PLAYER##"
     if marker not in result.stdout:
         raise RuntimeError(
