@@ -19,8 +19,8 @@
 #
 # --here is for a working tree someone is editing (dev). It checks nothing out
 # and does not care whether the tree is clean. It syncs the venv with the dev
-# tools included, rebuilds, migrates, and restarts the hub's user unit if there
-# is one.
+# tools included (removing nothing the lock lacks), rebuilds, migrates, and
+# restarts the hub's user unit if there is one.
 #
 # A pinned deploy is run from a copy outside the tree (~/deploy.sh): checking
 # out a new version rewrites deploy/deploy.sh under the shell reading it.
@@ -37,12 +37,16 @@ ROLLBACK_FILE=$HOME/deploy-rollback-commit.txt
 # a deploy or two late.
 KEEP_BACKUPS=3
 # uv and pnpm are not always on a non-interactive shell's PATH: look where
-# each host keeps them.
+# each host keeps them. Prints nothing if the tool is nowhere, and always
+# succeeds: under set -e, a failing UV=$(find_tool uv) ended the script there,
+# with exit 1 and no message, before the STOP below could say which (#212).
+TOOL_PLACES='$HOME/.local/bin, /usr/local/bin, /usr/bin'
 find_tool() {
-  command -v "$1" 2>/dev/null && return
+  command -v "$1" 2>/dev/null && return 0
   for candidate in "$HOME/.local/bin/$1" "/usr/local/bin/$1" "/usr/bin/$1"; do
-    [ -x "$candidate" ] && { echo "$candidate"; return; }
+    [ -x "$candidate" ] && { echo "$candidate"; return 0; }
   done
+  return 0
 }
 UV=$(find_tool uv)
 PNPM=$(find_tool pnpm)
@@ -155,8 +159,8 @@ fi
 DB=$(database_path)
 # Before anything moves: a missing tool found halfway through would leave the
 # hub half deployed.
-[ -n "$UV" ] || { echo "STOP: no uv on this host"; exit 1; }
-[ -n "$PNPM" ] || { echo "STOP: no pnpm on this host"; exit 1; }
+[ -n "$UV" ] || { echo "STOP: no uv on this host (not on PATH, nor in $TOOL_PLACES)"; exit 1; }
+[ -n "$PNPM" ] || { echo "STOP: no pnpm on this host (not on PATH, nor in $TOOL_PLACES)"; exit 1; }
 
 if [ "$MODE" != here ]; then
   echo
@@ -274,10 +278,21 @@ fi
 
 echo
 echo "=== sync the venv from uv.lock ==="
-# Exactly the lock: what CI, the rig and every other hub run. Dev keeps its
-# test tools; a pinned hub leaves them out.
+# A pinned hub gets exactly the lock, without the test tools: what CI and the
+# rig run, and the guard above has already said what that removes.
+#
+# Dev gets the lock's versions plus its test tools, but nothing is removed:
+# novahub-hl's unit runs the DataTruss wrapper (nova_hub_telemetry), which the
+# nova_hub ansible role installs outside the lock. An exact sync took it out
+# and the next restart crash-looped (#215). What an exact sync would have
+# removed is listed, so a stale package is still seen.
 if [ "$MODE" = here ]; then
-  step "$UV" sync --frozen
+  EXTRAS=$("$UV" sync --frozen --dry-run 2>&1 | venv_losses | grep '^  removes' || true)
+  if [ -n "$EXTRAS" ]; then
+    echo "kept, though not in uv.lock:"
+    echo "$EXTRAS" | sed 's/^  removes */  /'
+  fi
+  step "$UV" sync --frozen --inexact
 else
   step "$UV" sync --frozen --no-dev
 fi
