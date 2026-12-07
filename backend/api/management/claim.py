@@ -54,7 +54,11 @@ def public_url(request: Request) -> str:
     configured = get_config().get("server", {}).get("public_url")
     if configured:
         return str(configured).rstrip("/")
-    proto, host = request.url.scheme, request.url.netloc
+    # The Host header as sent, not request.url's: starlette 1.x quietly swaps
+    # a malformed Host for the server's own address (127.0.0.1:8000 behind
+    # Caddy), which would put an unreachable address in the link (#187).
+    proto = request.url.scheme
+    host = request.headers.get("host") or request.url.netloc
     if from_trusted_proxy(request):
         proto = request.headers.get("x-forwarded-proto", proto)
         host = request.headers.get("x-forwarded-host", host)

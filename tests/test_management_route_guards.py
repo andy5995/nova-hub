@@ -10,6 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from fastapi import routing
 from fastapi.routing import APIRoute
 
 from main import management_app
@@ -49,11 +50,37 @@ def _calls(dependant):
         yield from _calls(sub)
 
 
+def _route_views():
+    """Every route as served, with its full path and all its dependencies.
+
+    Up to fastapi 0.128, include_router copied each route into app.routes. From
+    0.165 app.routes holds one _IncludedRouter per include, and the route as
+    served (prefix and router-level dependencies applied) comes from
+    iter_route_contexts, the walk fastapi's own OpenAPI builder uses (#187).
+    """
+    if hasattr(routing, "iter_route_contexts"):
+        for context in routing.iter_route_contexts(management_app.routes):
+            if isinstance(context.original_route, APIRoute):
+                yield context
+    else:
+        for route in management_app.routes:
+            if isinstance(route, APIRoute):
+                yield route
+
+
 def _routes():
-    for route in management_app.routes:
-        if isinstance(route, APIRoute):
-            for method in route.methods:
-                yield method, route.path.removeprefix(PREFIX), set(_calls(route.dependant))
+    for route in _route_views():
+        for method in route.methods:
+            yield method, route.path.removeprefix(PREFIX), set(_calls(route.dependant))
+
+
+# The Management API has 97 routes (2026-12); fewer means _routes() has stopped
+# seeing them, and every check here would pass on an empty list.
+AT_LEAST = 80
+
+
+def test_the_routes_are_all_seen():
+    assert len(set((m, p) for m, p, _ in _routes())) >= AT_LEAST
 
 
 def test_every_route_is_admin_scoped_self_or_public():
