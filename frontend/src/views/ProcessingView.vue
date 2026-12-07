@@ -192,6 +192,10 @@ watch([days, leagueId, status, problems], load)
           <span class="text-muted">with problems</span>
         </button>
       </div>
+      <p v-if="summary && summary.rolled_up > 0" class="text-muted rolled-up">
+        Plus {{ summary.rolled_up }} older run{{ summary.rolled_up === 1 ? '' : 's' }} in this
+        window, kept only as daily counts.
+      </p>
 
       <div v-if="error" class="alert alert-error">
         {{ error }}
@@ -306,6 +310,11 @@ watch([days, leagueId, status, problems], load)
   grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
   gap: 1rem;
   margin-bottom: 1rem;
+}
+
+.rolled-up {
+  margin: -0.5rem 0 1rem;
+  font-size: 0.875rem;
 }
 
 .tile {

@@ -8,12 +8,12 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
-from sqlalchemy import exists, or_, text
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session, object_session
 
 from backend.core.config import get_config
 from backend.core.database import get_db
-from backend.core.scope import Scope, get_scope
+from backend.core.scope import Scope, get_scope, runs_touching
 from backend.core.security import require_admin
 from backend.logging_config import get_logger
 from backend.schemas.league_status import LeagueStatusResponse, LeagueStatusRow
@@ -27,6 +27,7 @@ from backend.models.database import (
     LeagueMembership,
     Packet,
     ProcessingRun,
+    ProcessingRunDay,
     ProcessingRunFile,
     SequenceAlert,
     SysopUser,
@@ -301,16 +302,11 @@ async def get_league(
         )
         .count(),
         # A run takes every league at once and never sets its league_id; it is
-        # this league's by what it moved or made (as Scope.run_clause).
-        processing_runs=db.query(ProcessingRun)
-        .filter(or_(
-            ProcessingRun.league_id == league_id,
-            exists().where(Packet.processing_run_id == ProcessingRun.id,
-                           Packet.league_id == league_id),
-            exists().where(ProcessingRunFile.processing_run_id == ProcessingRun.id,
-                           ProcessingRunFile.league_id == league_id),
-        ))
-        .count(),
+        # this league's by the leagues it recorded (as Scope.run_clause). Runs
+        # retention has rolled up are counted by day (#223).
+        processing_runs=db.query(ProcessingRun).filter(runs_touching([league_id])).count()
+        + (db.query(func.coalesce(func.sum(ProcessingRunDay.runs), 0))
+           .filter(ProcessingRunDay.league_id == league_id).scalar() or 0),
     )
 
     coordinator_key, coordinator_key_problem = _coordinator_key(league)
@@ -812,6 +808,8 @@ async def delete_league(
         f"DELETE FROM realm_names WHERE league_id = :lid OR packet_id IN ({packets})",
         # The row; the game's folder is archived above and removed below.
         "DELETE FROM league_games WHERE league_id = :lid",
+        "DELETE FROM processing_run_leagues WHERE league_id = :lid",
+        "DELETE FROM processing_run_days WHERE league_id = :lid",
         f"DELETE FROM processing_run_items WHERE league_id = :lid OR processing_run_id IN ({runs})",
         f"DELETE FROM processing_run_files WHERE league_id = :lid OR processing_run_id IN ({runs})",
         # A run can carry other leagues' packets; they keep their rows.

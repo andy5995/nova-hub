@@ -28,7 +28,7 @@ from backend.models.database import (
     LeagueMembership,
     Packet,
     ProcessingRun,
-    ProcessingRunFile,
+    ProcessingRunLeague,
     SequenceAlert,
     SysopUser,
 )
@@ -133,16 +133,16 @@ async def get_scope(
 
 
 def runs_touching(league_ids):
-    """A filter for ProcessingRun queries: the runs that carried a packet or
-    made a file in any of league_ids. A run processes every league with work
-    at once, so its own league_id is normally unset and what it did is the
-    record. The console's league column and league filter use the same rule."""
+    """A filter for ProcessingRun queries: the runs that worked on any of
+    league_ids. A run processes every league with work at once, so its own
+    league_id is normally unset; it records its leagues in
+    processing_run_leagues as it finishes, since retention deletes the packets
+    and file rows this used to be read from (#223). The console's league
+    column and league filter use the same rule."""
     leagues = list(league_ids)
     return or_(
         ProcessingRun.league_id.in_(leagues),
-        exists().where(Packet.processing_run_id == ProcessingRun.id,
-                       Packet.league_id.in_(leagues)),
-        exists().where(ProcessingRunFile.processing_run_id == ProcessingRun.id,
-                       ProcessingRunFile.league_id.in_(leagues)),
+        exists().where(ProcessingRunLeague.processing_run_id == ProcessingRun.id,
+                       ProcessingRunLeague.league_id.in_(leagues)),
     )
 

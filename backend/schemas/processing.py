@@ -78,6 +78,9 @@ class ProcessingRunSummary(BaseModel):
     failed: int
     running: int
     problems: int = Field(..., description="Failed, or left packets unconsumed or quarantined")
+    rolled_up: int = Field(0, description="Runs in the window too old to list one by one: "
+                           "retention has counted them by day (run_history_days). Not "
+                           "in the other counts, which are what the list shows")
 
 
 

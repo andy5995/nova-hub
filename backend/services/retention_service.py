@@ -48,6 +48,18 @@ settings point at: the analysis lives in those tables and survives the packets
 it came from. The files go on the same window, once no board is still waiting
 for them. Measured on a copy of production's database (2026-12-06): 30 days
 would have left 405k rows, 14 left 211k and 7 left 125k.
+
+**Run history is the other exception (#223).** Blanking kept every run and
+every generated-file row, and those grew by about 560 runs and 950 file rows a
+day for good. So:
+
+- A file row goes once its body has been blanked: past `retention_days`, the row
+  says only a name and a size about a run whose transcript is gone too.
+- A run older than `[processing] run_history_days` (90 by default) is counted
+  into `processing_run_days`, one row per day for the whole hub and one per
+  league it worked on, and then deleted. Its movement items stay, unlinked
+  (they are kept to look further back than the run); the packets it carried
+  forget it. A run a game reset points at is kept, so the reset's link works.
 """
 
 from datetime import datetime, timedelta, timezone
@@ -59,10 +71,14 @@ from backend.core.clock import utcnow
 from backend.logging_config import get_logger
 from backend.models.database import (
     AttackSighting,
+    GameReset,
     LeagueGameSettings,
     Packet,
     ProcessingRun,
+    ProcessingRunDay,
     ProcessingRunFile,
+    ProcessingRunItem,
+    ProcessingRunLeague,
     RealmName,
     TrafficSighting,
 )
@@ -73,6 +89,9 @@ DEFAULT_BATCH_SIZE = 500
 # Days to keep a delivered packet of a game whose names never repeat (IB): its
 # row and its file. See the module docstring for the measurements behind it.
 DEFAULT_PACKET_DAYS = 14
+
+# Days of processing runs to keep one by one; older ones are counted by day.
+DEFAULT_RUN_DAYS = 90
 
 # Tables whose rows point at a packet, so the packet row stays while they do.
 PACKET_REFERENCES = (AttackSighting, TrafficSighting, RealmName, LeagueGameSettings)
@@ -122,6 +141,7 @@ class RetentionService:
         data_dir: str | Path | None = None,
         packet_days: int = DEFAULT_PACKET_DAYS,
         hub: str = "01",
+        run_days: int = DEFAULT_RUN_DAYS,
     ):
         self.db = db
         self.retention_days = retention_days
@@ -133,6 +153,8 @@ class RetentionService:
         self.packet_days = packet_days
         # The hub's own board: its copy of a packet is never downloaded.
         self.hub = hub
+        # 0 or less keeps every run.
+        self.run_days = run_days
 
     @property
     def enabled(self) -> bool:
@@ -155,6 +177,12 @@ class RetentionService:
     def cutoff(self, now: datetime | None = None) -> datetime:
         # Rows are stamped with utcnow(), so compare in the same frame.
         return (now or utcnow()) - timedelta(days=self.retention_days)
+
+    def run_cutoff(self, now: datetime | None = None) -> datetime | None:
+        """Where runs are rolled up by day, or None when every run is kept."""
+        if self.run_days <= 0:
+            return None
+        return (now or utcnow()) - timedelta(days=self.run_days)
 
     def packet_cutoff(self, now: datetime | None = None) -> datetime | None:
         """Where IB packets age out, or None when they are kept for ever."""
@@ -187,6 +215,11 @@ class RetentionService:
         files, file_bytes = self._aged_logs(cutoff)
         packets, packet_bytes = self._aged_packet_files(self.packet_cutoff())
         packet_rows = self._count_packet_rows(self.packet_cutoff())
+        # The file rows blanked by this pass go too, so count those as well.
+        file_rows = self.db.query(func.count(ProcessingRunFile.id)).filter(
+            ProcessingRunFile.created_at < cutoff).scalar() or 0
+        run_cutoff = self.run_cutoff()
+        runs = self._aged_runs(run_cutoff).count() if run_cutoff else 0
         return {
             "enabled": True,
             "retention_days": self.retention_days,
@@ -200,6 +233,9 @@ class RetentionService:
             "packet_bytes": packet_bytes,
             "packet_days": self.packet_days,
             "packet_rows": packet_rows,
+            "file_rows": file_rows,
+            "run_days": self.run_days,
+            "runs_rolled_up": runs,
         }
 
     def purge(self) -> dict:
@@ -220,7 +256,13 @@ class RetentionService:
         log_files, log_bytes = self.purge_logs(cutoff)
         packet_rows = self.purge_packet_rows()
         packet_files, packet_bytes = self.purge_packet_files()
+        file_rows = self.purge_file_rows(cutoff)
+        runs = self.roll_up_runs()
 
+        if file_rows or runs:
+            logger.info(
+                f"retention: deleted {file_rows} blanked generated-file row(s), and "
+                f"rolled {runs} run(s) older than {self.run_days} day(s) up by day")
         if total_rows or log_files or packet_files or packet_rows:
             logger.info(
                 f"retention: cleared {total_rows} aged value(s), "
@@ -244,6 +286,9 @@ class RetentionService:
             "packet_bytes": packet_bytes,
             "packet_days": self.packet_days,
             "packet_rows": packet_rows,
+            "file_rows": file_rows,
+            "run_days": self.run_days,
+            "runs_rolled_up": runs,
         }
 
     def _purge_column(self, model, column: str, cutoff: datetime) -> tuple[int, int]:
@@ -425,6 +470,92 @@ class RetentionService:
             after = ids[-1]
         return deleted
 
+    def purge_file_rows(self, cutoff: datetime | None = None) -> int:
+        """Delete generated-file rows whose body retention has blanked.
+
+        Only blanked ones: a body still there is inside the window, or was
+        written by something else that wants it kept.
+        """
+        if not self.enabled:
+            return 0
+        cutoff = cutoff or self.cutoff()
+        deleted = 0
+        while True:
+            ids = [i for (i,) in self.db.query(ProcessingRunFile.id).filter(
+                ProcessingRunFile.created_at < cutoff,
+                ProcessingRunFile.file_data.is_(None)).limit(self.batch_size)]
+            if not ids:
+                return deleted
+            self.db.query(ProcessingRunFile).filter(ProcessingRunFile.id.in_(ids)).delete(
+                synchronize_session=False)
+            self.db.commit()
+            deleted += len(ids)
+
+    def _aged_runs(self, cutoff: datetime):
+        """Finished runs older than the cutoff that no game reset points at."""
+        reset_runs = self.db.query(GameReset.processing_run_id).filter(
+            GameReset.processing_run_id.isnot(None))
+        return self.db.query(ProcessingRun).filter(
+            ProcessingRun.started_at < cutoff,
+            ProcessingRun.status != "running",
+            ProcessingRun.id.notin_(reset_runs.scalar_subquery()),
+        )
+
+    def roll_up_runs(self, cutoff: datetime | None = None) -> int:
+        """Count aged runs into processing_run_days, then delete them.
+
+        Each batch is one transaction: the counts go up in the same commit
+        that deletes the runs they came from, so an interrupted pass neither
+        loses a run nor counts one twice.
+        """
+        if not self.enabled:
+            return 0
+        cutoff = cutoff or self.run_cutoff()
+        if cutoff is None:
+            return 0
+        done = 0
+        while True:
+            runs = (self._aged_runs(cutoff).order_by(ProcessingRun.id)
+                    .limit(self.batch_size).all())
+            if not runs:
+                return done
+            ids = [r.id for r in runs]
+            leagues: dict[int, list[int]] = {}
+            for rid, lid in self.db.query(ProcessingRunLeague.processing_run_id,
+                                          ProcessingRunLeague.league_id).filter(
+                    ProcessingRunLeague.processing_run_id.in_(ids)):
+                leagues.setdefault(rid, []).append(lid)
+
+            days: dict[tuple, dict] = {}
+            for run in runs:
+                day = (run.started_at or cutoff).date()
+                own = {run.league_id} if run.league_id else set()
+                for lid in [None, *sorted(own | set(leagues.get(run.id, [])))]:
+                    _count(days.setdefault((day, lid), {}), run)
+            for (day, lid), counts in days.items():
+                row = self.db.query(ProcessingRunDay).filter(
+                    ProcessingRunDay.day == day,
+                    ProcessingRunDay.league_id.is_(None) if lid is None
+                    else ProcessingRunDay.league_id == lid).first()
+                if row is None:
+                    row = ProcessingRunDay(day=day, league_id=lid,
+                                           **{k: 0 for k in counts})
+                    self.db.add(row)
+                for k, v in counts.items():
+                    setattr(row, k, (getattr(row, k) or 0) + v)
+
+            for model in (ProcessingRunItem, Packet):
+                self.db.query(model).filter(model.processing_run_id.in_(ids)).update(
+                    {model.processing_run_id: None}, synchronize_session=False)
+            for model in (ProcessingRunFile, ProcessingRunLeague):
+                self.db.query(model).filter(model.processing_run_id.in_(ids)).delete(
+                    synchronize_session=False)
+            self.db.query(ProcessingRun).filter(ProcessingRun.id.in_(ids)).delete(
+                synchronize_session=False)
+            self.db.commit()
+            self.db.expire_all()
+            done += len(ids)
+
     def purge_logs(self, cutoff: datetime | None = None) -> tuple[int, int]:
         """Delete aged dosemu transcripts from disk.
 
@@ -462,6 +593,24 @@ class RetentionService:
         logger.info("retention: VACUUM complete")
 
 
+_COUNTED = ("packets_processed", "packets_failed", "packets_unconsumed",
+            "packets_quarantined")
+
+
+def _count(counts: dict, run: ProcessingRun) -> None:
+    """Add one run to a day's counts."""
+    def add(key, n):
+        counts[key] = counts.get(key, 0) + n
+    add("runs", 1)
+    add("completed", int(run.status == "completed"))
+    add("failed", int(run.status == "failed"))
+    # The console's problems filter: processing.py _problem_clause.
+    add("problems", int(run.status == "failed" or bool(run.packets_unconsumed)
+                        or bool(run.packets_quarantined)))
+    for key in _COUNTED:
+        add(key, getattr(run, key) or 0)
+
+
 def _data_dir(config) -> str | None:
     """`[server] data_dir`, from either a parsed Config or the raw dict."""
     server = getattr(config, "server", None)
@@ -496,6 +645,7 @@ def from_config(db, config) -> RetentionService:
             data_dir=data_dir,
             packet_days=getattr(processing, "packet_retention_days", DEFAULT_PACKET_DAYS),
             hub=_hub(config),
+            run_days=getattr(processing, "run_history_days", DEFAULT_RUN_DAYS),
         )
     raw = (config or {}).get("processing", {})
     return RetentionService(
@@ -505,4 +655,5 @@ def from_config(db, config) -> RetentionService:
         data_dir=data_dir,
         packet_days=raw.get("packet_retention_days", DEFAULT_PACKET_DAYS),
         hub=_hub(config),
+        run_days=raw.get("run_history_days", DEFAULT_RUN_DAYS),
     )

@@ -49,6 +49,12 @@ def _report(result: dict, verb: str) -> None:
         print(f"  {'Immortal Barons packet rows':<32} {result['packet_rows']:>8} rows "
               f"{'':>10}   {verb.replace('cleared', 'deleted')} "
               f"(delivered, over {result['packet_days']} days)")
+    if "file_rows" in result:
+        print(f"  {'generated-file rows':<32} {result['file_rows']:>8} rows "
+              f"{'':>10}   {verb.replace('cleared', 'deleted')} (bodies blanked)")
+        print(f"  {'processing runs':<32} {result['runs_rolled_up']:>8} runs "
+              f"{'':>10}   {verb.replace('cleared', 'rolled up by day')} "
+              f"(over {result['run_days']} days)")
     if "packet_files" in result:
         print(f"  {'Immortal Barons packet files':<32} {result['packet_files']:>8} files "
               f"{_mb(result['packet_bytes']):>10}   {verb.replace('cleared', 'deleted')}")
@@ -77,6 +83,7 @@ def main() -> int:
             a.batch_size or config.processing.retention_batch_size,
             data_dir=config.server.data_dir,      # the dosemu logs tier, as the hub's own pass
             packet_days=config.processing.packet_retention_days,
+            run_days=config.processing.run_history_days,
             hub=_hub(config),
         )
         if a.dry_run:

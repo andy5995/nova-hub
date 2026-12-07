@@ -33,6 +33,11 @@ retention_batch_size = 500
 # boards), so these are most of the database. A packet still waiting for its
 # board is kept however old. 0 keeps them all.
 packet_retention_days = 14
+# Days of processing runs to keep one by one. Older runs are counted by day,
+# for the hub and for each league, and the runs themselves deleted. Generated
+# file rows go once their bodies are dropped, at retention_days. 0 keeps every
+# run.
+run_history_days = 90
 # Whether a missing sequence number raises an alert at all.
 #
 # Off by default, and measured rather than cautious: both games burn a sequence

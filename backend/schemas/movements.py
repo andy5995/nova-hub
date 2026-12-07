@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict
 class Movement(BaseModel):
     """One item the game moved between two nodes."""
     id: int
-    processing_run_id: int
+    processing_run_id: Optional[int] = None   # unset once the run is rolled up (#223)
     league_id: Optional[int] = None
     league_name: Optional[str] = None
     occurred_at: Optional[str] = None

@@ -256,6 +256,22 @@ def test_a_batch_gives_the_hub_its_own_mail_and_the_members_theirs(hub):
     assert download(hub, "A", ib_name(1, 5, 0).upper()).status_code == 200
 
 
+def test_a_run_records_the_league_it_worked_on(hub):
+    # Retention deletes the packets and file rows a run's league used to be
+    # read from, long before the run, so the run records it (#223).
+    from backend.models.database import ProcessingRun, ProcessingRunLeague
+
+    upload(hub, "A", ib_name(2, 1, 0), b'{"Seq": 1}')
+    assert run_batch(hub)[0] == "completed"
+    db = hub["Session"]()
+    try:
+        run = db.query(ProcessingRun).order_by(ProcessingRun.id.desc()).first()
+        assert [(r.processing_run_id, r.league_id) for r in db.query(ProcessingRunLeague)] == [
+            (run.id, hub["league"].id)]
+    finally:
+        db.close()
+
+
 def test_a_run_that_meets_a_new_fault_still_delivers_and_says_it_failed(hub):
     # The game exits 1 for a transport fault it has not reported before, after
     # applying the rest and writing its outbox.

@@ -25,7 +25,8 @@ from backend.core.clock import utcnow
 from backend.core.database import get_db
 from backend.core.security import get_current_user, require_admin
 from backend.models.database import (
-    Base, League, Packet, ProcessingRun, ProcessingRunFile, SysopUser,
+    Base, League, Packet, ProcessingRun, ProcessingRunDay, ProcessingRunFile,
+    ProcessingRunLeague, SysopUser,
 )
 from backend.services.stats_service import StatsService
 
@@ -132,10 +133,17 @@ def test_a_leagues_processed_packets_and_runs_are_counted(db, league, console):
     db.add(ProcessingRunFile(processing_run_id=made.id, league_id=league.id,
                              file_type="score", filename="SCORES.TXT"))
     _packet(db, other, "556B0201.001", now, processed_at=now, processing_run_id=elsewhere.id)
+    # Each run records the leagues it worked on (#223); and one rolled up by day.
+    db.add_all([ProcessingRunLeague(processing_run_id=carried.id, league_id=league.id),
+                ProcessingRunLeague(processing_run_id=made.id, league_id=league.id),
+                ProcessingRunLeague(processing_run_id=elsewhere.id, league_id=other.id),
+                ProcessingRunDay(day=now.date(), league_id=league.id, runs=5, completed=5,
+                                 failed=0, problems=0, packets_processed=0, packets_failed=0,
+                                 packets_unconsumed=0, packets_quarantined=0)])
     db.commit()
 
     stats = console.get(f"/management/api/v1/leagues/{league.id}").json()["stats"]
-    assert stats == {"total_packets": 2, "processed_packets": 1, "processing_runs": 2}
+    assert stats == {"total_packets": 2, "processed_packets": 1, "processing_runs": 7}
 
 
 # -- config and health -----------------------------------------------------------

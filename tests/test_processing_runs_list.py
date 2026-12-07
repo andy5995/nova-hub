@@ -25,7 +25,7 @@ from backend.core.database import get_db
 from backend.core.security import get_current_user
 from backend.models.database import (
     Base, Client, FtnAddress, League, LeagueMembership, Packet, ProcessingRun,
-    ProcessingRunFile, SysopUser,
+    ProcessingRunDay, ProcessingRunFile, ProcessingRunLeague, SysopUser,
 )
 
 API = "/management/api/v1/processing"
@@ -63,6 +63,8 @@ def world():
         db.add(Packet(filename=f"{league.league_id}{league.game_type}0201.{r.id:03d}",
                       league_id=league.id, source_bbs_index="02", dest_bbs_index="01",
                       sequence_number=r.id, file_size=1, processing_run_id=r.id))
+        # As the processing service records it when the run finishes (#223).
+        db.add(ProcessingRunLeague(processing_run_id=r.id, league_id=league.id))
         if files:
             db.add(ProcessingRunFile(processing_run_id=r.id, league_id=league.id,
                                      file_type="score", filename="PLYSCORE.ANS", file_data="x"))
@@ -77,6 +79,20 @@ def world():
     run("bre_ok", bre, files=True)
     run("ib_ok", ib)
     run("ib_running", ib, status="running")
+
+    # Runs retention has rolled up by day (#223): the hub's row counts each
+    # run once, a league's row the runs that worked on it.
+    def day(age_days, league, runs_):
+        db.add(ProcessingRunDay(day=(now - timedelta(days=age_days)).date(),
+                                league_id=league.id if league else None, runs=runs_,
+                                completed=runs_, failed=0, problems=0, packets_processed=0,
+                                packets_failed=0, packets_unconsumed=0,
+                                packets_quarantined=0))
+    day(100, None, 4)
+    day(100, bre, 3)
+    day(100, ib, 2)
+    day(3, None, 1)
+    day(3, ib, 1)
     db.commit()
 
     acting = {"user": admin}
@@ -161,9 +177,9 @@ def test_status_problems_and_window_filters(world):
 def test_the_tiles_count_what_the_filters_would_show(world):
     client, _, _, leagues = world
     assert ids(client, "/runs/summary") == {
-        "total": 8, "completed": 6, "failed": 1, "running": 1, "problems": 3}
+        "total": 8, "completed": 6, "failed": 1, "running": 1, "problems": 3, "rolled_up": 5}
     assert ids(client, "/runs/summary", days=7, league_id=leagues["ib"]) == {
-        "total": 4, "completed": 3, "failed": 0, "running": 1, "problems": 2}
+        "total": 4, "completed": 3, "failed": 0, "running": 1, "problems": 2, "rolled_up": 1}
 
 
 def test_a_sysop_filters_only_within_their_leagues(world):
@@ -171,6 +187,7 @@ def test_a_sysop_filters_only_within_their_leagues(world):
     act_as("alice")
     assert names(runs, ids(client)) == ["bre_ok", "bre_failed", "bre_old"]
     assert ids(client, "/runs/summary")["total"] == 3
+    assert ids(client, "/runs/summary")["rolled_up"] == 3     # her league's rows only
     # Not her league: the same 404 as asking for it directly.
     assert client.get(f"{API}/runs", params={"league_id": leagues["ib"]}).status_code == 404
     assert client.get(f"{API}/runs/summary",

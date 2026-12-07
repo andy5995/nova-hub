@@ -14,7 +14,15 @@ from backend.core.scope import Scope, get_scope, runs_touching
 from backend.core.security import require_admin
 from backend.logging_config import get_logger
 from backend.core.clock import utcnow
-from backend.models.database import League, Packet, ProcessingRun, ProcessingRunFile, SysopUser
+from backend.models.database import (
+    League,
+    Packet,
+    ProcessingRun,
+    ProcessingRunDay,
+    ProcessingRunFile,
+    ProcessingRunLeague,
+    SysopUser,
+)
 from backend.schemas.processing import (
     ProcessingTriggerResponse,
     ProcessingRunSummary,
@@ -34,17 +42,14 @@ def _run_leagues(db: Session, run_ids: List[int],
                  scope: Scope) -> Dict[int, List[Tuple[str, int]]]:
     """The leagues each run processed, as "015B", sorted, in one pass for any
     number of runs. A run takes every league with work in one go, so its own
-    league_id has never been set; what it did is the record: the leagues whose
-    packets it moved and whose score and listing files it made (the same test
-    Scope.run_clause uses). A sysop sees only their own leagues among them."""
+    league_id has never been set; it records the leagues it worked on as it
+    finishes (the same test Scope.run_clause uses). A sysop sees only their own
+    leagues among them."""
     if not run_ids:
         return {}
     pairs = set(
-        db.query(Packet.processing_run_id, Packet.league_id)
-        .filter(Packet.processing_run_id.in_(run_ids)).distinct().all()
-    ) | set(
-        db.query(ProcessingRunFile.processing_run_id, ProcessingRunFile.league_id)
-        .filter(ProcessingRunFile.processing_run_id.in_(run_ids)).distinct().all()
+        db.query(ProcessingRunLeague.processing_run_id, ProcessingRunLeague.league_id)
+        .filter(ProcessingRunLeague.processing_run_id.in_(run_ids)).all()
     )
     league_ids = {lid for _, lid in pairs if lid is not None and scope.sees_league(lid)}
     names = {l.id: l.full_id for l in db.query(League).filter(League.id.in_(league_ids))}
@@ -71,6 +76,29 @@ def _runs_query(db: Session, scope: Scope, league_id: Optional[int], days: Optio
     if days:
         query = query.filter(ProcessingRun.started_at >= utcnow() - timedelta(days=days))
     return query
+
+
+def _rolled_up(db: Session, scope: Scope, league_id: Optional[int],
+               days: Optional[int]) -> int:
+    """Runs in the window that retention has rolled up by day (#223).
+
+    Unfiltered, an admin reads the hub's own rows, which count each run once.
+    A league filter, or a sysop's scope, reads the leagues' rows; a run in two
+    of a sysop's leagues counts in each.
+    """
+    query = db.query(func.coalesce(func.sum(ProcessingRunDay.runs), 0))
+    if league_id is not None:
+        scope.require_league(league_id)
+        query = query.filter(ProcessingRunDay.league_id == league_id)
+    elif scope.is_admin:
+        query = query.filter(ProcessingRunDay.league_id.is_(None))
+    elif scope.league_ids:
+        query = query.filter(ProcessingRunDay.league_id.in_(list(scope.league_ids)))
+    else:
+        return 0
+    if days:
+        query = query.filter(ProcessingRunDay.day >= (utcnow() - timedelta(days=days)).date())
+    return int(query.scalar() or 0)
 
 
 def _problem_clause():
@@ -184,6 +212,7 @@ async def summarise_runs(
         failed=by_status.get("failed", 0),
         running=by_status.get("running", 0),
         problems=query.filter(_problem_clause()).count(),
+        rolled_up=_rolled_up(db, scope, league_id, days),
     )
 
 
