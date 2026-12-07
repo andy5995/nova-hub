@@ -5,10 +5,14 @@ import { useLeaguesStore, type LeagueMember } from '@/stores/leagues'
 import { useAuthStore } from '@/stores/auth'
 import AppLayout from '@/components/AppLayout.vue'
 import ResetHistory from '@/components/ResetHistory.vue'
+import ResetProgress from '@/components/ResetProgress.vue'
 import LeagueStatusTable from '@/components/LeagueStatusTable.vue'
 import IbHubGame from '@/components/IbHubGame.vue'
 import LeagueScores from '@/components/LeagueScores.vue'
-import { apiError, gameResetApi, leaguesApi, type LeagueStatusResponse, type ResetField } from '@/services/api'
+import {
+  apiError, gameResetApi, leaguesApi, type LeagueOrderKind, type LeagueStatusResponse, type ResetDetail,
+  type ResetField,
+} from '@/services/api'
 import { gameForLetter, gameTypeName } from '@/games'
 
 const route = useRoute()
@@ -101,16 +105,48 @@ const hubEntryLine = computed(() => {
 // API is admin-only, so the card is too.
 const resetFields = ref<ResetField[] | null>(null)
 const resetGameType = ref('B')
+// The reset (or other league order) running now, wherever it was started (#188).
+const underWay = ref<ResetDetail | null>(null)
 async function loadResetFields() {
   if (!authStore.isAdmin) return
   try {
     const { data } = await gameResetApi.form(leagueId.value)
     resetFields.value = data.fields
     resetGameType.value = data.game_type
+    followUnderWay(data.under_way)
   } catch {
     resetFields.value = null // a game the reset editor doesn't know: no card
   }
 }
+
+const UNDER_WAY: Record<LeagueOrderKind, string> = {
+  reset: 'Reset under way',
+  rules: 'Rules change under way',
+  freeze: 'Freeze under way',
+  thaw: 'Thaw under way',
+  setup: 'Being set up',
+}
+
+// The reset page follows a reset step by step; this page follows whether one
+// is running (#188): a short poll while one is, a slow one to notice the next.
+// When one starts or ends, the game, the history and the members are reloaded.
+const UNDER_WAY_POLL = 3000
+const IDLE_POLL = 15000
+let resetPoll: ReturnType<typeof setTimeout> | null = null
+function followUnderWay(next: ResetDetail | null) {
+  const was = underWay.value?.id ?? null
+  underWay.value = next
+  if (was !== (next?.id ?? null)) {
+    historyKey.value++
+    if (was !== null) {
+      leaguesStore.loadLeague(leagueId.value)
+      loadMemberStatus()
+    }
+  }
+  if (resetPoll) clearTimeout(resetPoll)
+  resetPoll = setTimeout(loadResetFields, next ? UNDER_WAY_POLL : IDLE_POLL)
+}
+onUnmounted(() => { if (resetPoll) clearTimeout(resetPoll) })
 
 function openReset(resetId: number) {
   router.push({ path: `/leagues/${leagueId.value}/reset`, query: { reset: String(resetId) } })
@@ -497,6 +533,7 @@ async function handleDelete() {
                       :class="leaguesStore.currentLeague.game.state === 'ready' ? 'badge-success'
                         : leaguesStore.currentLeague.game.state === 'failed' ? 'badge-danger' : 'badge-warning'"
                     >{{ GAME_STATES[leaguesStore.currentLeague.game.state] ?? leaguesStore.currentLeague.game.state }}</span>
+                    <span v-if="underWay" class="badge badge-info under-way">{{ UNDER_WAY[underWay.kind] }}</span>
                     <span class="text-muted game-runs">
                       {{ leaguesStore.currentLeague.game.runs ? 'runs with each processing run'
                         : 'not run until it is ready and the league is active' }}
@@ -519,11 +556,25 @@ async function handleDelete() {
                   </dd>
                 </div>
               </dl>
+              <div v-if="underWay" class="mt-2">
+                <ResetProgress
+                  :key="underWay.id"
+                  :league-id="leagueId"
+                  :reset-id="underWay.id"
+                  :game-type="resetGameType"
+                  embedded
+                  @finished="loadResetFields"
+                />
+                <p class="form-hint">
+                  <a href="#" @click.prevent="openReset(underWay.id)">Follow it on the Game reset page</a>
+                </p>
+              </div>
               <template v-if="leaguesStore.currentLeague.game">
                 <div v-if="leaguesStore.currentLeague.game.state === 'provisioning'" class="alert alert-warning mt-2">
                   The hub is making this league's game from its image. This page follows it.
                 </div>
-                <div v-else-if="leaguesStore.currentLeague.game.state === 'installed'" class="alert alert-warning mt-2">
+                <div v-else-if="leaguesStore.currentLeague.game.state === 'installed' && !underWay"
+                     class="alert alert-warning mt-2">
                   Set up. Nothing runs in the game until its first reset: choose its settings on
                   <router-link :to="`/leagues/${leagueId}/reset`">Game reset</router-link> and perform it.
                   That run is checked against every other league's files; once it passes, the
@@ -1015,6 +1066,10 @@ async function handleDelete() {
 </template>
 
 <style scoped>
+.under-way {
+  margin-left: 0.5rem;
+}
+
 .game-runs,
 .nodelist-age {
   margin-left: 0.5rem;
