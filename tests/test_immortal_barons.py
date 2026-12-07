@@ -565,6 +565,94 @@ def test_retention_prunes_old_ib_packets_but_not_one_still_waiting(hub):
     assert bre.exists()  # a wrapping name bounds itself; never touched
 
 
+def test_a_members_broadcast_file_goes_once_the_boards_have_it_though_the_hub_never_downloads(hub):
+    # A broadcast from board 02 is a row for the hub and one per other board.
+    # The hub's game takes its copy from inbound, so the hub's row is never
+    # downloaded; counting it as waiting kept every such file for ever (#210).
+    data = hub["data"]
+    name = ib_name(2, 7, 0).upper()
+    path = data / "packets" / "outbound" / name
+    _aged(path, b"x", days=90)
+    db = hub["Session"]()
+    try:
+        from backend.core.clock import utcnow
+        now = utcnow()
+        db.add_all([Packet(filename=name, league_id=hub["league"].id, source_bbs_index="02",
+                           dest_bbs_index=dest, sequence_number=7, file_size=1,
+                           processed_at=now, downloaded_at=None if dest == "01" else now)
+                    for dest in ("01", "03", "04")])
+        db.commit()
+        deleted, _ = RetentionService(db, 30, data_dir=data).purge_packet_files()
+    finally:
+        db.close()
+    assert deleted == 1 and not path.exists()
+
+
+def _row(db, league, dest, days, *, downloaded=False, processed=True, source="02", seq=1,
+         name=None):
+    from datetime import timedelta
+
+    from backend.core.clock import utcnow
+    at = utcnow() - timedelta(days=days)
+    row = Packet(filename=name or ib_name(int(source, 16), seq, int(dest, 16)).upper(),
+                 league_id=league.id, source_bbs_index=source, dest_bbs_index=dest,
+                 sequence_number=seq, file_size=1, uploaded_at=at,
+                 processed_at=at if processed else None,
+                 downloaded_at=at if downloaded else None)
+    db.add(row)
+    db.commit()
+    return row
+
+
+def test_delivered_ib_packet_rows_age_out_and_what_is_waiting_or_traced_stays(hub):
+    from backend.models.database import TrafficSighting
+
+    db = hub["Session"]()
+    try:
+        league = hub["league"]
+        bre = League(league_id="556", game_type="B", name="BRE 556", is_active=True,
+                     hub_fidonet_address="21:1/100")
+        db.add(bre)
+        db.commit()
+        gone = [
+            _row(db, league, "03", 20, downloaded=True, seq=1),     # a board took it
+            _row(db, league, "01", 20, seq=2),                      # the hub's game took it
+        ]
+        kept = [
+            _row(db, league, "04", 20, seq=3),                      # still waiting for 04
+            _row(db, league, "01", 20, seq=4, processed=False),     # the hub has not run it
+            _row(db, league, "03", 5, downloaded=True, seq=5),      # inside the window
+            _row(db, league, "03", 20, downloaded=True, seq=6),     # a sighting points at it
+            _row(db, bre, "03", 20, downloaded=True, name="556B0203.001"),  # not IB
+        ]
+        db.add(TrafficSighting(event_key="k", packet_id=kept[3].id, league_id=league.id,
+                               record_type=1, kind="Gooie", from_planet=2, to_planet=3))
+        db.commit()
+        gone_ids, kept_ids = [r.id for r in gone], [r.id for r in kept]
+
+        service = RetentionService(db, 30, batch_size=1)    # batches of one: the cursor walks
+        assert service.preview()["packet_rows"] == 2
+        assert service.purge()["packet_rows"] == 2
+        left = {i for (i,) in db.query(Packet.id)}
+        assert not left & set(gone_ids)
+        assert set(kept_ids) <= left
+
+        assert RetentionService(db, 30, packet_days=0).purge_packet_rows() == 0
+        assert RetentionService(db, 0).purge_packet_rows() == 0     # retention off: all off
+    finally:
+        db.close()
+
+
+def test_packet_retention_reads_its_window_and_the_hubs_board_from_config():
+    from backend.services.retention_service import from_config
+
+    raw = {"processing": {"retention_days": 30, "packet_retention_days": 3},
+           "hub": {"bbs_index": "1"}}
+    service = from_config(None, raw)
+    assert (service.packet_days, service.hub) == (3, "01")
+    assert from_config(None, {}).packet_days == 14
+
+
 def test_native_run_logs_age_out_with_dosemus(tmp_path):
     native = tmp_path / "logs" / "native" / "555_ib_20260101_000000.log"
     _aged(native, b"log", days=90)

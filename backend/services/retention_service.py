@@ -33,6 +33,21 @@ production accumulated 53,930 log files and 860 MB over eight months while the
 database tier was working correctly. Aged log files are therefore deleted -- and
 here deletion is right, because the file is the bulk content, there is no row to
 preserve, and anything still inside the window keeps both copies.
+
+**Immortal Barons packets are the one exception to "no row is deleted" (#210).**
+A BRE or FE league writes a few dozen packet rows a day; production's IB league
+wrote 12,400, one per board for every broadcast, and by its fortieth day they
+were 451k of the table's 478k rows. Nothing reads a delivered IB packet row
+again once it has left the few newest per board that the League Status page
+reads, and the hub's game keeps its own record of every board, so the rows
+themselves are what goes. After `[processing] packet_retention_days` (14 by
+default) a row goes once it is delivered: downloaded by its board, or, for the
+hub's own copy, processed by the hub's game. A row still waiting is kept however
+old, and so is any row an attack or traffic sighting, a realm name or a game's
+settings point at: the analysis lives in those tables and survives the packets
+it came from. The files go on the same window, once no board is still waiting
+for them. Measured on a copy of production's database (2026-12-06): 30 days
+would have left 405k rows, 14 left 211k and 7 left 125k.
 """
 
 from datetime import datetime, timedelta, timezone
@@ -42,11 +57,25 @@ from sqlalchemy import func, text
 
 from backend.core.clock import utcnow
 from backend.logging_config import get_logger
-from backend.models.database import ProcessingRun, ProcessingRunFile
+from backend.models.database import (
+    AttackSighting,
+    LeagueGameSettings,
+    Packet,
+    ProcessingRun,
+    ProcessingRunFile,
+    RealmName,
+    TrafficSighting,
+)
 
 logger = get_logger(context="retention")
 
 DEFAULT_BATCH_SIZE = 500
+# Days to keep a delivered packet of a game whose names never repeat (IB): its
+# row and its file. See the module docstring for the measurements behind it.
+DEFAULT_PACKET_DAYS = 14
+
+# Tables whose rows point at a packet, so the packet row stays while they do.
+PACKET_REFERENCES = (AttackSighting, TrafficSighting, RealmName, LeagueGameSettings)
 
 # What gets blanked, in the form (model, column, human name).
 TIERS = (
@@ -91,6 +120,8 @@ class RetentionService:
         retention_days: int,
         batch_size: int = DEFAULT_BATCH_SIZE,
         data_dir: str | Path | None = None,
+        packet_days: int = DEFAULT_PACKET_DAYS,
+        hub: str = "01",
     ):
         self.db = db
         self.retention_days = retention_days
@@ -98,6 +129,10 @@ class RetentionService:
         # Optional so that every existing caller and test keeps working and
         # simply does no filesystem work.
         self.data_dir = Path(data_dir) if data_dir else None
+        # 0 or less keeps IB packets, rows and files, for ever.
+        self.packet_days = packet_days
+        # The hub's own board: its copy of a packet is never downloaded.
+        self.hub = hub
 
     @property
     def enabled(self) -> bool:
@@ -120,6 +155,12 @@ class RetentionService:
     def cutoff(self, now: datetime | None = None) -> datetime:
         # Rows are stamped with utcnow(), so compare in the same frame.
         return (now or utcnow()) - timedelta(days=self.retention_days)
+
+    def packet_cutoff(self, now: datetime | None = None) -> datetime | None:
+        """Where IB packets age out, or None when they are kept for ever."""
+        if self.packet_days <= 0:
+            return None
+        return (now or utcnow()) - timedelta(days=self.packet_days)
 
     def preview(self) -> dict:
         """What a purge would do, without doing it.
@@ -144,7 +185,8 @@ class RetentionService:
             total_bytes += int(size or 0)
 
         files, file_bytes = self._aged_logs(cutoff)
-        packets, packet_bytes = self._aged_packet_files(cutoff)
+        packets, packet_bytes = self._aged_packet_files(self.packet_cutoff())
+        packet_rows = self._count_packet_rows(self.packet_cutoff())
         return {
             "enabled": True,
             "retention_days": self.retention_days,
@@ -156,6 +198,8 @@ class RetentionService:
             "log_bytes": file_bytes,
             "packet_files": len(packets),
             "packet_bytes": packet_bytes,
+            "packet_days": self.packet_days,
+            "packet_rows": packet_rows,
         }
 
     def purge(self) -> dict:
@@ -174,15 +218,18 @@ class RetentionService:
             total_bytes += freed
 
         log_files, log_bytes = self.purge_logs(cutoff)
-        packet_files, packet_bytes = self.purge_packet_files(cutoff)
+        packet_rows = self.purge_packet_rows()
+        packet_files, packet_bytes = self.purge_packet_files()
 
-        if total_rows or log_files or packet_files:
+        if total_rows or log_files or packet_files or packet_rows:
             logger.info(
                 f"retention: cleared {total_rows} aged value(s), "
                 f"{total_bytes / 1_048_576:.1f} MB, and deleted {log_files} aged "
-                f"log file(s), {log_bytes / 1_048_576:.1f} MB, and {packet_files} "
-                f"packet file(s), {packet_bytes / 1_048_576:.1f} MB, "
-                f"older than {cutoff.isoformat()}"
+                f"log file(s), {log_bytes / 1_048_576:.1f} MB, older than "
+                f"{cutoff.isoformat()}; and {packet_rows} delivered packet row(s) and "
+                f"{packet_files} packet file(s), {packet_bytes / 1_048_576:.1f} MB, "
+                f"of games whose packet names never repeat, older than "
+                f"{self.packet_days} day(s)"
             )
         return {
             "enabled": True,
@@ -195,6 +242,8 @@ class RetentionService:
             "log_bytes": log_bytes,
             "packet_files": packet_files,
             "packet_bytes": packet_bytes,
+            "packet_days": self.packet_days,
+            "packet_rows": packet_rows,
         }
 
     def _purge_column(self, model, column: str, cutoff: datetime) -> tuple[int, int]:
@@ -261,20 +310,26 @@ class RetentionService:
                     total += stat.st_size
         return aged, total
 
-    def _aged_packet_files(self, cutoff: datetime) -> tuple[list[Path], int]:
+    @staticmethod
+    def _expiring_games() -> list:
+        """The games whose packet names never repeat, so whose packets expire."""
+        from backend.services.games import GAMES
+        from backend.services.providers import provider_for
+
+        return [g for g in GAMES if provider_for(g.letter).expire_packet_files]
+
+    def _aged_packet_files(self, cutoff: datetime | None) -> tuple[list[Path], int]:
         """Packet files of a never-repeating game, older than the cutoff.
 
         One still waiting in outbound for a board that has not downloaded it
         stays, however old: deleting it would lose the packet, not an archive
-        copy of it.
+        copy of it. The hub's own row for the file does not count: the hub's
+        game takes its copy from inbound, and that row is never downloaded, so
+        counting it kept every member's broadcast for ever (#210).
         """
-        if self.data_dir is None:
+        if self.data_dir is None or cutoff is None:
             return [], 0
-        from backend.models.database import Packet
-        from backend.services.games import GAMES
-        from backend.services.providers import provider_for
-
-        expiring = [g for g in GAMES if provider_for(g.letter).expire_packet_files]
+        expiring = self._expiring_games()
         if not expiring:
             return [], 0
         cutoff_ts = self._cutoff_ts(cutoff)
@@ -296,6 +351,7 @@ class RetentionService:
                     continue
                 if sub == ("packets", "outbound") and self.db.query(Packet.id).filter(
                         Packet.filename == entry.name.upper(),
+                        Packet.dest_bbs_index != self.hub,
                         Packet.downloaded_at.is_(None)).first():
                     continue
                 aged.append(entry)
@@ -303,10 +359,10 @@ class RetentionService:
         return aged, total
 
     def purge_packet_files(self, cutoff: datetime | None = None) -> tuple[int, int]:
-        """Delete aged packet files of never-repeating games. The rows stay."""
+        """Delete aged packet files of never-repeating games."""
         if not self.enabled:
             return 0, 0
-        aged, _ = self._aged_packet_files(cutoff or self.cutoff())
+        aged, _ = self._aged_packet_files(cutoff or self.packet_cutoff())
         deleted, freed = 0, 0
         for entry in aged:
             try:
@@ -318,6 +374,56 @@ class RetentionService:
             deleted += 1
             freed += size
         return deleted, freed
+
+    def _aged_packet_rows(self, cutoff: datetime):
+        """The query for delivered packet rows of never-repeating games, older
+        than the cutoff, that nothing else points at."""
+        from backend.models.database import League
+
+        letters = [g.letter for g in self._expiring_games()]
+        leagues = self.db.query(League.id).filter(League.game_type.in_(letters))
+        delivered = Packet.downloaded_at.isnot(None) | (
+            (Packet.dest_bbs_index == self.hub) & Packet.processed_at.isnot(None))
+        q = self.db.query(Packet.id).filter(
+            Packet.league_id.in_(leagues.scalar_subquery()),
+            Packet.uploaded_at < cutoff,
+            delivered,
+        )
+        for model in PACKET_REFERENCES:
+            q = q.filter(~self.db.query(model.packet_id)
+                         .filter(model.packet_id == Packet.id).exists())
+        return q
+
+    def _count_packet_rows(self, cutoff: datetime | None) -> int:
+        if cutoff is None or not self._expiring_games():
+            return 0
+        return self._aged_packet_rows(cutoff).count()
+
+    def purge_packet_rows(self, cutoff: datetime | None = None) -> int:
+        """Delete delivered packet rows of never-repeating games, in batches.
+
+        Walks forward by id so that a batch never rescans the rows an earlier
+        one kept (a waiting row, a sighting's packet), and commits each batch,
+        as `_purge_column` does, so the hub's own writes get their turn.
+        """
+        if not self.enabled:
+            return 0
+        cutoff = cutoff or self.packet_cutoff()
+        if cutoff is None or not self._expiring_games():
+            return 0
+        deleted, after = 0, 0
+        while True:
+            ids = [row[0] for row in self._aged_packet_rows(cutoff)
+                   .filter(Packet.id > after).order_by(Packet.id)
+                   .limit(self.batch_size).all()]
+            if not ids:
+                break
+            self.db.query(Packet).filter(Packet.id.in_(ids)).delete(
+                synchronize_session=False)
+            self.db.commit()
+            deleted += len(ids)
+            after = ids[-1]
+        return deleted
 
     def purge_logs(self, cutoff: datetime | None = None) -> tuple[int, int]:
         """Delete aged dosemu transcripts from disk.
@@ -367,6 +473,18 @@ def _data_dir(config) -> str | None:
         return None
 
 
+def _hub(config) -> str:
+    """`[hub] bbs_index` as packet rows store a board, from either form of config."""
+    from backend.services.providers.base import index_hex
+
+    hub = getattr(config, "hub", None)
+    if hub is None and isinstance(config, dict):
+        hub = config.get("hub")
+    if isinstance(hub, dict):
+        return index_hex(hub.get("bbs_index", "01"))
+    return index_hex(getattr(hub, "bbs_index", "01"))
+
+
 def from_config(db, config) -> RetentionService:
     """Build a service from a parsed `Config` or the raw dict."""
     data_dir = _data_dir(config)
@@ -376,6 +494,8 @@ def from_config(db, config) -> RetentionService:
             db, processing.retention_days,
             getattr(processing, "retention_batch_size", DEFAULT_BATCH_SIZE),
             data_dir=data_dir,
+            packet_days=getattr(processing, "packet_retention_days", DEFAULT_PACKET_DAYS),
+            hub=_hub(config),
         )
     raw = (config or {}).get("processing", {})
     return RetentionService(
@@ -383,4 +503,6 @@ def from_config(db, config) -> RetentionService:
         raw.get("retention_days", 30),
         raw.get("retention_batch_size", DEFAULT_BATCH_SIZE),
         data_dir=data_dir,
+        packet_days=raw.get("packet_retention_days", DEFAULT_PACKET_DAYS),
+        hub=_hub(config),
     )

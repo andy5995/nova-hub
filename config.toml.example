@@ -28,6 +28,11 @@ settle_max_seconds = 60
 # per-league attribution are kept. 0 disables the pass entirely.
 retention_days = 30
 retention_batch_size = 500
+# Days to keep a delivered Immortal Barons packet: its row and its file. An IB
+# league writes a row per board for every broadcast (12,000 a day for six
+# boards), so these are most of the database. A packet still waiting for its
+# board is kept however old. 0 keeps them all.
+packet_retention_days = 14
 # Whether a missing sequence number raises an alert at all.
 #
 # Off by default, and measured rather than cautious: both games burn a sequence
@@ -78,8 +83,8 @@ timeout = 300
 # [hub] bbs_index must be 01. The hub's game holds the Coordinator key
 # (coord.key; members fetch coord.pub from the hub), and the public half of its
 # board key is kept on the league's game. IB never reuses a packet name, so the
-# hub deletes its IB packet files after [processing] retention_days, as it does
-# logs; sequence gaps are not checked.
+# hub deletes delivered IB packets, rows and files, after [processing]
+# packet_retention_days; sequence gaps are not checked.
 [games]
 root = "/home/novahub/.dosemu/drive_c/leagues"
 drive_c = "/home/novahub/.dosemu/drive_c"
