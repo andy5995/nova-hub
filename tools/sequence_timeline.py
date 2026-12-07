@@ -22,8 +22,10 @@ reset, rather than that being a thing we assumed.
 import csv
 import sys
 from collections import defaultdict
+from pathlib import Path
 
-sys.path.insert(0, "/home/lime/nova-hub")
+# The checkout this file is in, wherever it is (#184).
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from backend.services.sequence_epoch import (  # noqa: E402
     CYCLE_DROP, RESTART_DROP, SEQUENCE_RANGE, build_timeline,
 )

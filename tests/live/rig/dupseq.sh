@@ -17,7 +17,8 @@
 # then feed the second wearing the first's filename, and read what the game says.
 set -euo pipefail
 
-SPIKES=/home/lime/novatest-spikes
+# The spike scripts live on novatest-hl under lime's home; override if moved (#184).
+SPIKES=${NOVATEST_SPIKES:-/home/lime/novatest-spikes}
 CONF=$SPIKES/conf/vgaterm.conf
 WORK=/tmp/dupseq
 LOGS=$WORK/logs
