@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Callable, Optional
 
+from backend.services.game_reset.editor import ANSWER_TRIES, ANSWER_WAIT, RESET_DONE
 from backend.services.game_images import (
     ImageError,
     check_image,
@@ -195,7 +196,12 @@ def reset(folder: Path, recipe: DosRecipe, dos: Dosemu, transcript: Path) -> Non
         # swallows it; pressing again gets one through.
         session.mash(expand("<ESC>"), "Configuration Editor", max_presses=80)
         if session.wait_for(r"league-wide reset", timeout=60):
-            session.send("n")
+            # The answer can be swallowed like an ESC, and RESET then never
+            # finishes (#201): press until it says it has.
+            for _ in range(ANSWER_TRIES):
+                session.send("n")
+                if session.wait_for(RESET_DONE.pattern, timeout=ANSWER_WAIT):
+                    break
         session.pump(20)
     finally:
         session.close()

@@ -34,7 +34,7 @@ class FakeEditor:
 
     TITLE = {"B": "Barren Realms Elite", "F": "Falcon's Eye"}
 
-    def __init__(self, game_type, swap=None, ignore=None):
+    def __init__(self, game_type, swap=None, ignore=None, swallow=0):
         self.gt = game_type
         self.rows = {p: [f for f in fields_for(game_type) if f.page == p and f.help_title]
                      for p in (1, 2)}
@@ -43,6 +43,8 @@ class FakeEditor:
         self.state, self.page, self.cursor = "ask", 1, 0
         self.closed, self.typed, self.asked = False, "", []
         self.swap, self.ignore = swap or {}, ignore
+        # How many league-wide answers dosemu loses before one gets through (#201).
+        self.swallow = swallow
         self.keys = []
 
     # the session interface
@@ -144,7 +146,9 @@ class FakeEditor:
             if k in "Yy":
                 self.state = "page"
         elif s == "league":
-            if k in "Yy\r":
+            if self.swallow:
+                self.swallow -= 1
+            elif k in "Yy\r":
                 self.state, self.closed = "done", True
         elif s == "page":
             n = len(self.rows[self.page])
@@ -252,6 +256,23 @@ def test_a_bre_reset_changes_only_what_differs_and_reads_back():
     opened = [line.split(":")[0] for line in log if ":" in line]
     assert "Tax Rate" not in opened and "Interest Rate" not in opened
     assert log[-1] == "league-wide reset? Y"
+
+
+def test_a_swallowed_league_wide_answer_is_pressed_again():
+    """#201: dosemu lost the Y, and RESET sat on the question until the job gave up."""
+    d, ed, log = drive("B", {}, swallow=2)
+    d.run()
+    assert ed.closed and ed.state == "done"
+    assert log[-3:] == ["league-wide reset? Y", "league-wide reset? Y (again: try 2)",
+                        "league-wide reset? Y (again: try 3)"]
+
+
+def test_a_league_wide_question_that_never_takes_an_answer_fails():
+    d, ed, log = drive("B", {}, swallow=99)
+    with pytest.raises(editor.EditorError, match="didn't take the league-wide answer"):
+        d.run()
+    assert log.count("league-wide reset? Y") == 1 and len(
+        [line for line in log if line.startswith("league-wide reset? Y")]) == editor.ANSWER_TRIES
 
 
 def test_an_fe_date_is_asked_month_first():
