@@ -95,3 +95,35 @@ jobs:
               sys.exit(1)
           print("config.toml.example: all game paths are 8.3-clean")
           PY
+
+  frontend:
+    # Type-check and build the SPA, as deploy.sh does on every host. Without
+    # this a frontend dependency bump showed green having never been compiled
+    # (#183): `pnpm run build` is `vue-tsc -b && vite build`, so a type error
+    # in any .vue file fails the job.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # The fleet's Node line (lime/ansible nodesource role).
+          node-version: "22"
+
+      - name: Install dependencies
+        # corepack provides the pnpm that package.json's packageManager names,
+        # so CI and the hosts run the same pnpm. --frozen-lockfile fails if
+        # package.json changed without updating pnpm-lock.yaml.
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+        run: |
+          corepack enable
+          pnpm --version
+          pnpm install --frozen-lockfile
+
+      - name: Type-check and build
+        run: pnpm run build
