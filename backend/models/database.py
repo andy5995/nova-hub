@@ -406,6 +406,19 @@ class Packet(Base):
         # Every client poll: this league's packets for this board, not yet taken.
         Index("ix_packets_league_dest_downloaded", "league_id", "dest_bbs_index", "downloaded_at"),
         Index("ix_packets_processing_run_id", "processing_run_id"),
+        # One row of one upload: every download, and every file collect_outbound
+        # files per board. With only the two indexes above, SQLite without
+        # statistics took (league, dest) and walked every packet the board was
+        # ever sent: 2 s processing runs became 40 s on prod at 478k rows (#186).
+        # Three equalities outrank two whether or not ANALYZE has run.
+        Index("ix_packets_league_filename_dest", "league_id", "filename", "dest_bbs_index"),
+        # A board's packets, newest first (SQLite keys every index on id last):
+        # the league status page and member_watch, per board, by sender.
+        # 3.3 s -> 0.3 s for prod's league pages (#186).
+        Index("ix_packets_league_source", "league_id", "source_bbs_index"),
+        # The packets a processing run picks up: none to a handful, out of every
+        # packet ever. Without it each run read the whole table (#186).
+        Index("ix_packets_unprocessed", "id", sqlite_where=text("processed_at IS NULL")),
     )
 
     id = Column(Integer, primary_key=True, index=True)

@@ -18,7 +18,7 @@ from backend.api.management import management_router
 from backend.api.service import service_router
 from backend.core.version import __version__
 from backend.core.config import get_config, init_config
-from backend.core.database import get_db, get_session, init_database
+from backend.core.database import get_db, get_session, init_database, refresh_planner_stats
 from backend.core.middleware import AuthContextMiddleware
 from backend.logging_config import get_logger, init_logging_from_config
 
@@ -129,10 +129,10 @@ async def lifespan(app: FastAPI):
 
 
 async def _retention_loop(config):
-    """Daily retention pass.
+    """Daily retention pass, then fresh query-planner statistics.
 
-    Deliberately a plain loop rather than a scheduler dependency: it has one
-    job, and a purge that fails must not be able to take the hub down with it.
+    Deliberately a plain loop rather than a scheduler dependency: a purge or an
+    ANALYZE that fails must not be able to take the hub down with it.
     """
     import asyncio
 
@@ -151,6 +151,17 @@ async def _retention_loop(config):
             raise
         except Exception as e:
             logger.exception(f"Retention pass failed (the hub is unaffected): {e}")
+        finally:
+            session.close()
+        # After the purge, so the statistics describe what is left. Whether or
+        # not retention is on: the planner needs them either way (#186).
+        session = get_session()
+        try:
+            await asyncio.to_thread(refresh_planner_stats, session)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.exception(f"Refreshing the query planner's statistics failed: {e}")
         finally:
             session.close()
         await asyncio.sleep(24 * 60 * 60)
