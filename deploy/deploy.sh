@@ -24,6 +24,12 @@
 #
 # A pinned deploy is run from a copy outside the tree (~/deploy.sh): checking
 # out a new version rewrites deploy/deploy.sh under the shell reading it.
+#
+# A tag's frontend is built by CI (.gitea/workflows/frontend-dist.yml) and
+# fetched from gitea's package registry, checked before anything moves (#227):
+# novahub-vtr hasn't the memory to type-check it. --ref and --here build it
+# here, and so does a tag with NOVA_HUB_BUILD_FRONTEND=1. Either way the new
+# dist replaces the old only once it is complete.
 set -e
 # The database backup this makes holds every client's secret hash: the
 # hub's user only, like the database itself.
@@ -50,6 +56,10 @@ find_tool() {
 }
 UV=$(find_tool uv)
 PNPM=$(find_tool pnpm)
+FRONTEND_PACKAGES=${NOVA_HUB_FRONTEND_PACKAGES:-https://gitea-hl.taild204f.ts.net/api/packages/lime/generic/nova-hub-frontend}
+FRONTEND_STAGE=
+cleanup_stage() { [ -n "$FRONTEND_STAGE" ] && rm -rf "$FRONTEND_STAGE"; return 0; }
+trap cleanup_stage EXIT
 
 # Runs one step, shows the end of what it printed, and stops the deploy if it
 # failed. A step piped into tail would hide its failure from set -e.
@@ -160,7 +170,15 @@ DB=$(database_path)
 # Before anything moves: a missing tool found halfway through would leave the
 # hub half deployed.
 [ -n "$UV" ] || { echo "STOP: no uv on this host (not on PATH, nor in $TOOL_PLACES)"; exit 1; }
-[ -n "$PNPM" ] || { echo "STOP: no pnpm on this host (not on PATH, nor in $TOOL_PLACES)"; exit 1; }
+BUILD_FRONTEND=yes
+[ "$MODE" = tag ] && [ "$NOVA_HUB_BUILD_FRONTEND" != 1 ] && BUILD_FRONTEND=no
+if [ "$BUILD_FRONTEND" = yes ]; then
+  [ -n "$PNPM" ] || { echo "STOP: no pnpm on this host (not on PATH, nor in $TOOL_PLACES)"; exit 1; }
+else
+  command -v curl > /dev/null || { echo "STOP: no curl on this host, to fetch the frontend"; exit 1; }
+fi
+# Beside the tree, so the swap into place is a rename on the same filesystem.
+FRONTEND_STAGE=$(mktemp -d "$(dirname "$LIVE")/.nova-hub-frontend.XXXXXX")
 
 if [ "$MODE" != here ]; then
   echo
@@ -241,6 +259,35 @@ if [ "$MODE" != here ]; then
   fi
 fi
 
+if [ "$BUILD_FRONTEND" = no ]; then
+  echo
+  echo "=== the frontend CI built for $TARGET (before anything moves) ==="
+  url="$FRONTEND_PACKAGES/$TARGET"
+  for f in nova-hub-frontend.tgz nova-hub-frontend.tgz.sha256; do
+    if ! curl -sSf --max-time 300 -o "$FRONTEND_STAGE/$f" "$url/$f"; then
+      echo
+      echo "STOP: no frontend build for $TARGET at $url/$f"
+      echo "CI publishes one when the tag is pushed (frontend-dist). For a tag pushed"
+      echo "before that, run the workflow by hand with the tag. Or build it here,"
+      echo "with the memory for it, by running again with NOVA_HUB_BUILD_FRONTEND=1."
+      echo "Nothing has changed."
+      exit 1
+    fi
+  done
+  (cd "$FRONTEND_STAGE" && sha256sum -c nova-hub-frontend.tgz.sha256) \
+    || { echo "STOP: the frontend build does not match its checksum. Nothing has changed."; exit 1; }
+  tar -xzf "$FRONTEND_STAGE/nova-hub-frontend.tgz" -C "$FRONTEND_STAGE"
+  BUILT_FROM=$(cat "$FRONTEND_STAGE/COMMIT" 2>/dev/null || true)
+  if [ "$BUILT_FROM" != "$TARGET_COMMIT" ]; then
+    echo "STOP: the frontend published for $TARGET was built from '$BUILT_FROM',"
+    echo "not $TARGET_COMMIT. Nothing has changed."
+    exit 1
+  fi
+  [ -f "$FRONTEND_STAGE/dist/index.html" ] \
+    || { echo "STOP: the frontend build has no dist/index.html. Nothing has changed."; exit 1; }
+  echo "built by CI from $(echo "$BUILT_FROM" | cut -c1-7), checksum ok"
+fi
+
 echo
 echo "=== database backup before anything moves ==="
 db_backup "$DB" "$DATA/nova-hub.db.bak-deploy-$STAMP"
@@ -298,13 +345,22 @@ else
 fi
 
 echo
-echo "=== rebuild the frontend ==="
+echo "=== the frontend ==="
 # dist is not in git and is what the browser actually loads, so a checkout alone
-# leaves the UI on the previous version. CI=true: pnpm never stops to ask.
+# leaves the UI on the previous version. The new one is made complete in the
+# stage first: a build that fails leaves the old dist serving.
 cd "$LIVE/frontend"
-step env CI=true "$PNPM" install --frozen-lockfile --prefer-offline
-rm -rf dist
-step "$PNPM" run build
+if [ "$BUILD_FRONTEND" = yes ]; then
+  # CI=true: pnpm never stops to ask. The arguments go to vite build, the last
+  # command in the build script.
+  step env CI=true "$PNPM" install --frozen-lockfile --prefer-offline
+  step "$PNPM" run build --outDir "$FRONTEND_STAGE/dist" --emptyOutDir
+else
+  echo "(the build CI published for $TARGET)"
+fi
+rm -rf "$FRONTEND_STAGE/dist.old"
+[ -d dist ] && mv dist "$FRONTEND_STAGE/dist.old"
+mv "$FRONTEND_STAGE/dist" dist
 echo "--- dist: ---"
 ls dist
 cd "$LIVE"
