@@ -71,11 +71,14 @@ jobs:
 
       - name: Publish
         env:
-          TOKEN: ${{ secrets.GITEA_TOKEN }}
+          # A token with write:package, held as a repo secret. The job's own
+          # GITEA_TOKEN is not used for the package registry.
+          TOKEN: ${{ secrets.PACKAGE_TOKEN }}
           BASE: ${{ github.server_url }}/api/packages/${{ github.repository_owner }}/generic/nova-hub-frontend
         # Each file on its own, the checksum last: a run that died between the
         # two leaves a tarball that the next run checks and keeps.
         run: |
+          [ -n "$TOKEN" ] || { echo "secret PACKAGE_TOKEN is not set" >&2; exit 1; }
           url="$BASE/$TAG"
           for f in nova-hub-frontend.tgz nova-hub-frontend.tgz.sha256; do
             code=$(curl -s -o "out/published-$f" -w '%{http_code}' \
