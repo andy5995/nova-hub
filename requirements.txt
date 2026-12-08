@@ -83,7 +83,7 @@ multidict==6.7.1
     #   yarl
 opentelemetry-api==1.46.1
     # via fastapi
-passlib==1.9.5
+passlib==1.9.6
     # via nova-hub
 propcache==0.4.1
     # via
