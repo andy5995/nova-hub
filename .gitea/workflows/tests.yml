@@ -112,7 +112,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           # The fleet's Node line (lime/ansible nodesource role).
-          node-version: "22"
+          node-version: "26"
 
       - name: Install dependencies
         # corepack provides the pnpm that package.json's packageManager names,
