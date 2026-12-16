@@ -3576,6 +3576,11 @@
             ],
             "title": "Hub Routes Mail"
           },
+          "ib_hub_relay": {
+            "default": false,
+            "title": "Ib Hub Relay",
+            "type": "boolean"
+          },
           "id": {
             "title": "Id",
             "type": "integer"
@@ -3923,6 +3928,11 @@
               }
             ],
             "title": "Hub Routes Mail"
+          },
+          "ib_hub_relay": {
+            "default": false,
+            "title": "Ib Hub Relay",
+            "type": "boolean"
           },
           "id": {
             "title": "Id",
@@ -4401,6 +4411,17 @@
               }
             ],
             "title": "Hub Routes Mail"
+          },
+          "ib_hub_relay": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ib Hub Relay"
           },
           "is_active": {
             "anyOf": [
@@ -9978,7 +9999,7 @@
         ]
       },
       "put": {
-        "description": "Update a league (admin only)\n\n**Path Parameters:**\n- `league_id`: Database ID of the league\n\n**Request Body:**\n- `name`: New display name (optional)\n- `description`: New description (optional)\n- `dosemu_path`: New DOSemu path (optional)\n- `game_executable`: New game executable (optional)\n- `hub_fidonet_address`: The hub's own FidoNet address in this league\n  (optional). Nodelist generation is blocked until this is set.\n- `hub_routes_mail`: whether the hub's nodelist entry carries the game's\n  HOST routing directive (optional).\n- `recon_request`: BRE and FE only: whether the hub's game asks every board\n  for a Recon Update on a timer (optional).\n- `recon_request_minutes`: how often, 30 to 10080 (optional).\n- `is_active`: New active status (optional)\n\n**Returns:** Updated league\n\n**Example:**\n```bash\ncurl -X PUT \"https://hub.example.com/management/api/v1/leagues/1\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"name\": \"Updated Name\", \"is_active\": false}' \\\n  -b cookies.txt\n```",
+        "description": "Update a league (admin only)\n\n**Path Parameters:**\n- `league_id`: Database ID of the league\n\n**Request Body:**\n- `name`: New display name (optional)\n- `description`: New description (optional)\n- `dosemu_path`: New DOSemu path (optional)\n- `game_executable`: New game executable (optional)\n- `hub_fidonet_address`: The hub's own FidoNet address in this league\n  (optional). Nodelist generation is blocked until this is set.\n- `hub_routes_mail`: whether the hub's nodelist entry carries the game's\n  HOST routing directive (optional).\n- `recon_request`: BRE and FE only: whether the hub's game asks every board\n  for a Recon Update on a timer (optional).\n- `recon_request_minutes`: how often, 30 to 10080 (optional).\n- `ib_hub_relay`: Immortal Barons only: write the hub's roster line as\n  `1 RELAY`, so players see the hub's board only in Travel Times\n  (optional). Turning it on needs the hub's game on IB v0.3.0 or later.\n- `is_active`: New active status (optional)\n\n**Returns:** Updated league\n\n**Example:**\n```bash\ncurl -X PUT \"https://hub.example.com/management/api/v1/leagues/1\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"name\": \"Updated Name\", \"is_active\": false}' \\\n  -b cookies.txt\n```",
         "operationId": "update_league_api_v1_leagues__league_id__put",
         "parameters": [
           {

@@ -116,7 +116,8 @@ async def list_leagues(
 def _recon_fields(league: League) -> dict:
     return {"recon_request": bool(league.recon_request),
             "recon_request_minutes": league.recon_request_minutes or recon_request.DEFAULT_MINUTES,
-            "recon_requested_at": league.recon_requested_at}
+            "recon_requested_at": league.recon_requested_at,
+            "ib_hub_relay": bool(league.ib_hub_relay)}
 
 
 @router.get("/new", response_model=NewLeagueForm, summary="New League's Form")
@@ -701,6 +702,9 @@ async def update_league(
     - `recon_request`: BRE and FE only: whether the hub's game asks every board
       for a Recon Update on a timer (optional).
     - `recon_request_minutes`: how often, 30 to 10080 (optional).
+    - `ib_hub_relay`: Immortal Barons only: write the hub's roster line as
+      `1 RELAY`, so players see the hub's board only in Travel Times
+      (optional). Turning it on needs the hub's game on IB v0.3.0 or later.
     - `is_active`: New active status (optional)
 
     **Returns:** Updated league
@@ -719,7 +723,7 @@ async def update_league(
 
     before = {f: getattr(league, f) for f in
               ("name", "description", "hub_fidonet_address", "hub_routes_mail", "is_active",
-               "recon_request", "recon_request_minutes")}
+               "recon_request", "recon_request_minutes", "ib_hub_relay")}
     if request.name is not None:
         league.name = request.name
     if request.description is not None:
@@ -741,6 +745,10 @@ async def update_league(
         league.recon_request = request.recon_request
     if request.recon_request_minutes is not None:
         league.recon_request_minutes = request.recon_request_minutes
+    if request.ib_hub_relay is not None:
+        if request.ib_hub_relay:
+            _check_hub_can_relay(league)
+        league.ib_hub_relay = request.ib_hub_relay
     if request.is_active is not None:
         if request.is_active and not league.is_active:
             _check_can_enable(league)
@@ -755,7 +763,8 @@ async def update_league(
     db.refresh(league)
 
     logger.info(f"Updated league {league.full_id} by {current_user.username}")
-    if any(getattr(league, f) != before[f] for f in ("hub_fidonet_address", "hub_routes_mail")):
+    if any(getattr(league, f) != before[f]
+           for f in ("hub_fidonet_address", "hub_routes_mail", "ib_hub_relay")):
         _regenerate_nodelist(db, league)
 
     member_count = (
@@ -1082,6 +1091,27 @@ async def add_member(
     _regenerate_nodelist(db, league)
 
     return _member_response(membership)
+
+
+RELAY_SINCE = "0.3.0"   # IB: LeagueNode.Relay, protocol 8 (#358 there, #243 here)
+
+
+def _check_hub_can_relay(league: League) -> None:
+    """400 unless the league is IB and the hub's game knows RELAY. A board that
+    can read the roster at all speaks protocol 8, so it knows RELAY too."""
+    from backend.services.ib_hub_game import below
+    if league.game_type != "I":
+        raise HTTPException(status_code=400,
+                            detail="Marking the hub's board RELAY is for Immortal Barons leagues only")
+    image = league.install.image if league.install is not None else None
+    if image is None:
+        raise HTTPException(status_code=400,
+                            detail=f"The hub's game for {league.full_id} has no image, so its "
+                                   f"version is unknown; RELAY needs IB {RELAY_SINCE} or later")
+    if below(image.version, RELAY_SINCE):
+        raise HTTPException(status_code=400,
+                            detail=f"The hub's game for {league.full_id} is IB {image.version}; "
+                                   f"RELAY needs {RELAY_SINCE} or later. Update the hub's game first")
 
 
 def _regenerate_nodelist(db: Session, league: League) -> None:

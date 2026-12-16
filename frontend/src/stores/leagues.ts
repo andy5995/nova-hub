@@ -14,6 +14,7 @@ export interface League {
   recon_request?: boolean
   recon_request_minutes?: number
   recon_requested_at?: string | null
+  ib_hub_relay?: boolean
   is_active: boolean
   member_count: number
 }
@@ -64,6 +65,7 @@ export interface LeagueDetail {
   recon_request?: boolean
   recon_request_minutes?: number
   recon_requested_at?: string | null
+  ib_hub_relay?: boolean
   dosemu_path?: string
   game_executable?: string
   is_active: boolean
@@ -171,6 +173,7 @@ export const useLeaguesStore = defineStore('leagues', () => {
     hub_routes_mail?: boolean
     recon_request?: boolean
     recon_request_minutes?: number
+    ib_hub_relay?: boolean
     is_active?: boolean
   }): Promise<boolean> {
     loading.value = true

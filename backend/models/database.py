@@ -343,6 +343,11 @@ class League(Base):
     recon_request = Column(Boolean, nullable=False, default=False, server_default="0")
     recon_request_minutes = Column(Integer, nullable=False, default=360, server_default="360")
     recon_requested_at = Column(DateTime, nullable=True)
+    # Immortal Barons: the roster writes the hub's line as "1 RELAY", a board
+    # with no players, shown to players only in Travel Times (#243). Needs IB
+    # v0.3.0 on the hub's game; every board that can read the roster knows it,
+    # since RELAY came with protocol 8.
+    ib_hub_relay = Column(Boolean, nullable=False, default=False, server_default="0")
 
     # Relationships
     packets = relationship("Packet", back_populates="league")

@@ -374,6 +374,21 @@ def test_the_roster_is_a_mesh_with_the_hub_as_node_1_and_the_keys_on_line_7(hub)
     assert "HOST" not in content
 
 
+def test_the_roster_can_mark_the_hub_relay(hub):
+    """#243: "1 RELAY", a board with no players, and still a mesh (no HOST)."""
+    hub["league"].ib_hub_relay = True
+    hub["db"].commit()
+    content, problems = IB.roster(hub["db"], hub["config"], hub["league"])
+    assert problems == []
+    entries = [e.split("\r\n") for e in content.strip("\r\n").split("\r\n\r\n")]
+    assert [e[0] for e in entries] == ["1 RELAY", "2", "3", "4"]
+    assert "HOST" not in content
+    # The hub's own reading of the roster still finds node 1.
+    from backend.services import ib_hub_game
+    (hub["game"] / "ibnodes.dat").write_text(content)
+    assert ib_hub_game.roster(hub["game"])["Nova Hub"] == 1
+
+
 def test_the_roster_needs_the_hub_at_node_1(hub):
     hub["config"]["hub"]["bbs_index"] = "05"
     content, problems = IB.roster(hub["db"], hub["config"], hub["league"])

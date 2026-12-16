@@ -499,6 +499,7 @@ export const leaguesApi = {
     hub_routes_mail?: boolean
     recon_request?: boolean
     recon_request_minutes?: number
+    ib_hub_relay?: boolean
     is_active?: boolean
   }) =>
     api.put(`/leagues/${id}`, data),

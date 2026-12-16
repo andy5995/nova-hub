@@ -87,8 +87,10 @@ def roster(data_dir: Path) -> Dict[str, int]:
     out: Dict[str, int] = {}
     for block in re.split(r"\r?\n\s*\r?\n", text):
         lines = [ln.strip() for ln in block.strip().splitlines()]
-        if len(lines) >= 2 and lines[0].isdigit():
-            out[lines[1]] = int(lines[0])
+        # The first line may go on: "1 RELAY", "2 HOST 3 4".
+        first = lines[0].split()[0] if lines and lines[0].split() else ""
+        if len(lines) >= 2 and first.isdigit():
+            out[lines[1]] = int(first)
     return out
 
 

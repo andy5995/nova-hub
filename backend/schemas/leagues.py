@@ -47,6 +47,8 @@ class LeagueUpdate(BaseModel):
     # BRE and FE: the hub's game asks every board for a Recon Update on a timer.
     recon_request: Optional[bool] = None
     recon_request_minutes: Optional[int] = Field(default=None, ge=MIN_MINUTES, le=MAX_MINUTES)
+    # Immortal Barons: the roster marks the hub's board RELAY (needs IB v0.3.0).
+    ib_hub_relay: Optional[bool] = None
     is_active: Optional[bool] = None
 
     @field_validator("name")
@@ -75,6 +77,7 @@ class LeagueResponse(BaseModel):
     recon_request: bool = False
     recon_request_minutes: int = 360
     recon_requested_at: Optional[UtcDateTime] = None  # the last one sent
+    ib_hub_relay: bool = False
     is_active: bool
     member_count: int = 0
 
@@ -190,6 +193,7 @@ class LeagueDetailResponse(BaseModel):
     recon_request: bool = False
     recon_request_minutes: int = 360
     recon_requested_at: Optional[UtcDateTime] = None  # the last one sent
+    ib_hub_relay: bool = False
     dosemu_path: Optional[str] = None
     game_executable: Optional[str] = None
     is_active: bool
