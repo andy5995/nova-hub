@@ -68,32 +68,65 @@ def put(api, lg, on):
     return api.put(f"/management/api/v1/leagues/{lg.id}", json={"ib_hub_relay": on})
 
 
-def test_off_by_default(api, db_session):
-    lg = league(db_session, version="v0.3.0")
-    assert api.get(f"/management/api/v1/leagues/{lg.id}").json()["ib_hub_relay"] is False
+def test_on_by_default_for_a_new_ib_league_only(api, db_session):
+    ib = league(db_session, version="v0.3.0")
+    bre = league(db_session, game="B", version="1", number="903")
+    assert ib.ib_hub_relay is True and bre.ib_hub_relay is False
+    assert api.get(f"/management/api/v1/leagues/{ib.id}").json()["ib_hub_relay"] is True
 
 
-def test_on_with_the_hub_on_0_3_0_rewrites_the_roster(api, db_session):
-    lg = league(db_session, version="v0.3.0")
-    r = put(api, lg, True)
+def test_an_explicit_setting_wins_over_the_default(db_session):
+    lg = League(league_id="904", game_type="I", name="904I", ib_hub_relay=False)
+    db_session.add(lg)
+    db_session.commit()
+    assert lg.ib_hub_relay is False
+
+
+@pytest.mark.parametrize("version", ["v0.2.9", "v0.3.0", None])
+def test_any_hub_version_can_relay_and_a_change_rewrites_the_roster(api, db_session, version):
+    lg = league(db_session, version=version)
+    r = put(api, lg, False)
     assert r.status_code == 200, r.text
-    assert r.json()["ib_hub_relay"] is True
+    assert r.json()["ib_hub_relay"] is False
     assert api.regenerated == ["902I"]
     # Unchanged: no new roster.
-    assert put(api, lg, True).status_code == 200 and api.regenerated == ["902I"]
-    assert put(api, lg, False).json()["ib_hub_relay"] is False
+    assert put(api, lg, False).status_code == 200 and api.regenerated == ["902I"]
+    assert put(api, lg, True).json()["ib_hub_relay"] is True
     assert api.regenerated == ["902I", "902I"]
-
-
-@pytest.mark.parametrize("version", ["v0.2.9", "0.3.0-rc1", None])
-def test_refused_until_the_hubs_game_knows_relay(api, db_session, version):
-    lg = league(db_session, version=version)
-    r = put(api, lg, True)
-    assert r.status_code == 400
-    assert "0.3.0" in r.json()["detail"]
-    # Turning it off is always allowed.
-    assert put(api, lg, False).status_code == 200
 
 
 def test_ib_only(api, db_session):
     assert put(api, league(db_session, game="B", version="1"), True).status_code == 400
+
+
+# ── realms on the hub's own board ─────────────────────────────────────────
+def write_world(folder, empires):
+    import json
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "world.json").write_text(json.dumps({"Empires": empires}))
+
+
+def test_players_are_living_realms_with_an_owner(tmp_path):
+    from backend.services.ib_hub_game import players
+    write_world(tmp_path, [
+        {"Name": "Avalon", "Owner": "lime", "Alive": True},
+        {"Name": "Husk", "Owner": "gone", "Alive": False},
+        {"Name": "Robot", "Owner": "", "Alive": True},
+    ])
+    assert players(tmp_path) == ["Avalon"]
+    assert players(tmp_path / "nowhere") == []
+
+
+def test_the_league_page_names_the_hubs_realms(api, db_session, tmp_path, monkeypatch):
+    from backend.services.providers import immortal_barons
+    lg = league(db_session, version="v0.3.0")
+    write_world(tmp_path, [{"Name": "Avalon", "Owner": "lime", "Alive": True}])
+    monkeypatch.setattr(immortal_barons.ImmortalBaronsProvider, "_paths",
+                        staticmethod(lambda config, league: (tmp_path,)))
+    got = api.get(f"/management/api/v1/leagues/{lg.id}").json()
+    assert got["ib_hub_players"] == ["Avalon"]
+
+
+def test_no_realms_found_means_no_names(api, db_session):
+    lg = league(db_session, version="v0.3.0")
+    assert api.get(f"/management/api/v1/leagues/{lg.id}").json()["ib_hub_players"] == []

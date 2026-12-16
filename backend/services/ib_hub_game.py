@@ -306,6 +306,24 @@ def _read_held(game: HubGame, names: Dict[str, int], now: dt.datetime) -> None:
         game.held.append(h)
 
 
+def players(data_dir: Path) -> List[str]:
+    """The realms played on this board: living, and owned by a caller (an AI
+    baron has no Owner). A RELAY board refuses new realms and its own realms
+    sit on a planet no other board lists."""
+    world = _read_json(data_dir / "world.json") or {}
+    return [e.get("Name") or "?" for e in (world.get("Empires") or [])
+            if isinstance(e, dict) and e.get("Alive") and e.get("Owner")]
+
+
+def hub_players(config: dict, league: League) -> List[str]:
+    """players() for the hub's own game of an IB league; [] for BRE/FE or no game."""
+    if league.game_type != "I":
+        return []
+    from backend.services.providers import provider_for
+    paths = provider_for("I")._paths(config, league)
+    return players(paths[0]) if paths else []
+
+
 def for_league(config: dict, league: League, hub_ruleset: Optional[str] = None,
                hub_protocol: Optional[int] = None) -> Optional[HubGame]:
     """The hub's Coordinator game for an IB league, from its folder (league_games)."""

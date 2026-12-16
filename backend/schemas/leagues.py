@@ -47,7 +47,7 @@ class LeagueUpdate(BaseModel):
     # BRE and FE: the hub's game asks every board for a Recon Update on a timer.
     recon_request: Optional[bool] = None
     recon_request_minutes: Optional[int] = Field(default=None, ge=MIN_MINUTES, le=MAX_MINUTES)
-    # Immortal Barons: the roster marks the hub's board RELAY (needs IB v0.3.0).
+    # Immortal Barons: the roster marks the hub's board RELAY.
     ib_hub_relay: Optional[bool] = None
     is_active: Optional[bool] = None
 
@@ -206,6 +206,8 @@ class LeagueDetailResponse(BaseModel):
     coordinator_key: Optional[str] = None
     coordinator_key_problem: Optional[str] = None
     game: Optional[LeagueGameInfo] = None  # admins only; None if the hub has no game for it
+    # IB, admins only: realms played on the hub's own board. RELAY shuts them out.
+    ib_hub_players: List[str] = []
 
     model_config = ConfigDict(from_attributes=True)
 

@@ -341,7 +341,18 @@ async def get_league(
         coordinator_key=coordinator_key,
         coordinator_key_problem=coordinator_key_problem if scope.is_admin else None,
         game=_game_info(league) if scope.is_admin else None,
+        ib_hub_players=_hub_players(league) if scope.is_admin else [],
     )
+
+
+def _hub_players(league: League) -> List[str]:
+    """IB: the realms played on the hub's own board, which RELAY shuts out."""
+    from backend.services.ib_hub_game import hub_players
+    try:
+        return hub_players(get_config()._raw, league)
+    except Exception as e:  # the league page must still load
+        logger.warning(f"Could not read the hub's realms for {league.full_id}: {e}")
+        return []
 
 
 def _game_info(league: League) -> Optional[LeagueGameInfo]:
@@ -703,8 +714,8 @@ async def update_league(
       for a Recon Update on a timer (optional).
     - `recon_request_minutes`: how often, 30 to 10080 (optional).
     - `ib_hub_relay`: Immortal Barons only: write the hub's roster line as
-      `1 RELAY`, so players see the hub's board only in Travel Times
-      (optional). Turning it on needs the hub's game on IB v0.3.0 or later.
+      `1 RELAY`, so players see the hub's board only in Travel Times, and the
+      hub's game takes no realms (optional). On by default for a new IB league.
     - `is_active`: New active status (optional)
 
     **Returns:** Updated league
@@ -746,8 +757,9 @@ async def update_league(
     if request.recon_request_minutes is not None:
         league.recon_request_minutes = request.recon_request_minutes
     if request.ib_hub_relay is not None:
-        if request.ib_hub_relay:
-            _check_hub_can_relay(league)
+        if request.ib_hub_relay and league.game_type != "I":
+            raise HTTPException(status_code=400, detail="Marking the hub's board RELAY is "
+                                                        "for Immortal Barons leagues only")
         league.ib_hub_relay = request.ib_hub_relay
     if request.is_active is not None:
         if request.is_active and not league.is_active:
@@ -1091,27 +1103,6 @@ async def add_member(
     _regenerate_nodelist(db, league)
 
     return _member_response(membership)
-
-
-RELAY_SINCE = "0.3.0"   # IB: LeagueNode.Relay, protocol 8 (#358 there, #243 here)
-
-
-def _check_hub_can_relay(league: League) -> None:
-    """400 unless the league is IB and the hub's game knows RELAY. A board that
-    can read the roster at all speaks protocol 8, so it knows RELAY too."""
-    from backend.services.ib_hub_game import below
-    if league.game_type != "I":
-        raise HTTPException(status_code=400,
-                            detail="Marking the hub's board RELAY is for Immortal Barons leagues only")
-    image = league.install.image if league.install is not None else None
-    if image is None:
-        raise HTTPException(status_code=400,
-                            detail=f"The hub's game for {league.full_id} has no image, so its "
-                                   f"version is unknown; RELAY needs IB {RELAY_SINCE} or later")
-    if below(image.version, RELAY_SINCE):
-        raise HTTPException(status_code=400,
-                            detail=f"The hub's game for {league.full_id} is IB {image.version}; "
-                                   f"RELAY needs {RELAY_SINCE} or later. Update the hub's game first")
 
 
 def _regenerate_nodelist(db: Session, league: League) -> None:

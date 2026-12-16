@@ -49,6 +49,12 @@ const editMemberFtnAddressId = ref<number | null>(null)
 const editMemberBoardKey = ref('')
 // Immortal Barons: no FTN address needed, and each board has a signing key
 const isImmortalBarons = computed(() => leaguesStore.currentLeague?.game_type === 'I')
+// IB: realms played on the hub's own board, which RELAY shuts out (#243).
+const hubPlayers = computed(() => leaguesStore.currentLeague?.ib_hub_players ?? [])
+const hubPlayersText = computed(() => {
+  const n = hubPlayers.value.length
+  return `${n} realm${n === 1 ? '' : 's'} (${hubPlayers.value.join(', ')})`
+})
 
 function hoursLabel(minutes: number): string {
   const h = minutes / 60
@@ -474,6 +480,16 @@ async function handleDelete() {
                         ? '(a relay: players see it only in Travel Times)'
                         : '(listed to players as a planet)' }}
                     </span>
+                    <div v-if="hubPlayers.length" class="alert alert-warning mt-2">
+                      <template v-if="leaguesStore.currentLeague.ib_hub_relay">
+                        The hub's board still has {{ hubPlayersText }}. As a relay it
+                        takes no realms, so they can no longer be played.
+                      </template>
+                      <template v-else>
+                        The hub's board has {{ hubPlayersText }}. Marking it a relay
+                        would stop them from being played.
+                      </template>
+                    </div>
                   </dd>
                 </div>
                 <div v-else class="info-item">
@@ -842,10 +858,13 @@ async function handleDelete() {
                 <small class="form-hint">
                   Writes the hub's roster line as <code>1 RELAY</code>: a board with no
                   players. Players then see it only in Travel Times, not in the planet
-                  list, scores or diplomacy, and it refuses new realms. The league stays
-                  a mesh. Needs the hub's game on IB 0.3.0 or later; every board that can
-                  read a 0.3.0 roster knows it.
+                  list, scores or diplomacy, and it takes no realms. The league stays
+                  a mesh.
                 </small>
+                <div v-if="editHubRelay && hubPlayers.length" class="alert alert-warning mt-2">
+                  The hub's board has {{ hubPlayersText }}. As a relay they can no
+                  longer be played.
+                </div>
               </div>
               <div v-else class="form-group">
                 <label class="checkbox-label">

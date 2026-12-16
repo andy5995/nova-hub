@@ -2,7 +2,9 @@
 
 - leagues.ib_hub_relay: Immortal Barons only. The hub's own board has no
   players; with this on, the roster marks it RELAY (IB v0.3.0), so players see
-  it only in Travel Times. Off by default.
+  it only in Travel Times. Existing leagues start off, since realms already on
+  the hub's board could no longer be played; the model turns it on for a new
+  IB league.
 
 Revision ID: a4e7c19d2b56
 Revises: c7d1e5f83a20

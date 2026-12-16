@@ -66,6 +66,7 @@ export interface LeagueDetail {
   recon_request_minutes?: number
   recon_requested_at?: string | null
   ib_hub_relay?: boolean
+  ib_hub_players?: string[]   // IB, admins only: realms on the hub's own board
   dosemu_path?: string
   game_executable?: string
   is_active: boolean

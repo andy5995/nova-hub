@@ -2587,8 +2587,8 @@ Update a league (admin only)
   for a Recon Update on a timer (optional).
 - `recon_request_minutes`: how often, 30 to 10080 (optional).
 - `ib_hub_relay`: Immortal Barons only: write the hub's roster line as
-  `1 RELAY`, so players see the hub's board only in Travel Times
-  (optional). Turning it on needs the hub's game on IB v0.3.0 or later.
+  `1 RELAY`, so players see the hub's board only in Travel Times, and the
+  hub's game takes no realms (optional). On by default for a new IB league.
 - `is_active`: New active status (optional)
 
 **Returns:** Updated league
