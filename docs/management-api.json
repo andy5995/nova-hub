@@ -10460,6 +10460,49 @@
         ]
       }
     },
+    "/api/v1/leagues/{league_id}/recon-request": {
+      "post": {
+        "description": "BRE and FE only (admin only): have the hub's game ask every board for a\nRecon Update now, whether or not the league's timed request is on. It runs\nin the background as the timed one does, a REQUEST then a processing run,\nand leaves the timer's schedule (`recon_requested_at`) alone. The outcome\nis in the hub's log and the processing runs.\n\n**Returns:** 202 once queued; 400 for an IB league; 404 for an unknown\nleague or one the hub has no game for; 409 when its game can't run or a\nrequest is already on its way",
+        "operationId": "send_recon_request_api_v1_leagues__league_id__recon_request_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "league_id",
+            "required": true,
+            "schema": {
+              "title": "League Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send a Recon Request Now",
+        "tags": [
+          "Management API - Leagues"
+        ]
+      }
+    },
     "/api/v1/leagues/{league_id}/reset": {
       "get": {
         "description": "Every setting the game's reset editor offers, in the editor's order, with\nthe game's own help, its default and our limits; the league's draft, if any;\nthe settings of the last reset performed from the console; and what the hub\nlast decoded from the league's Configupdate.",

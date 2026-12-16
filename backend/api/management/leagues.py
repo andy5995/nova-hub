@@ -423,6 +423,41 @@ async def run_preflight(
     return _game_info(league)
 
 
+@router.post("/{league_id}/recon-request", response_model=MessageResponse, status_code=202,
+             summary="Send a Recon Request Now")
+async def send_recon_request(
+    league_id: int,
+    http_request: Request,
+    current_user: SysopUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """
+    BRE and FE only (admin only): have the hub's game ask every board for a
+    Recon Update now, whether or not the league's timed request is on. It runs
+    in the background as the timed one does, a REQUEST then a processing run,
+    and leaves the timer's schedule (`recon_requested_at`) alone. The outcome
+    is in the hub's log and the processing runs.
+
+    **Returns:** 202 once queued; 400 for an IB league; 404 for an unknown
+    league or one the hub has no game for; 409 when its game can't run or a
+    request is already on its way
+    """
+    league = db.query(League).filter(League.id == league_id).first()
+    if not league:
+        raise HTTPException(status_code=404, detail="League not found")
+    config = get_config()._raw
+    refused = recon_request.cannot_send_now(config, league)
+    if refused is not None:
+        raise HTTPException(status_code=refused[0], detail=refused[1])
+    audit.record(db, "league.recon_requested", actor=current_user, target=league,
+                 request=http_request)
+    db.commit()
+    recon_request.schedule_now(league, config)
+    logger.info(f"Recon request now for {league.full_id} by {current_user.username}")
+    return MessageResponse(message=f"Recon request for {league.full_id} queued: the hub's game "
+                                   f"asks every board, and each answers on its next run")
+
+
 def _coordinator_key(league: League) -> tuple[Optional[str], Optional[str]]:
     """An Immortal Barons league's Coordinator key and, if there is none, why.
     (None, None) for a game that has no such key."""

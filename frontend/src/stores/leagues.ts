@@ -240,6 +240,18 @@ export const useLeaguesStore = defineStore('leagues', () => {
     }
   }
 
+  // Have the hub's game ask every board for a recon now; the timer is untouched.
+  // Returns the hub's message, or null (with `error` set).
+  async function sendReconRequest(leagueId: number): Promise<string | null> {
+    error.value = null
+    try {
+      return (await leaguesApi.sendReconRequest(leagueId)).data.message
+    } catch (err: unknown) {
+      error.value = apiError(err, 'Failed to send the recon request')
+      return null
+    }
+  }
+
   async function addMember(leagueId: number, data: {
     client_id: number
     bbs_index: number
@@ -318,6 +330,7 @@ export const useLeaguesStore = defineStore('leagues', () => {
     deleteLeague,
     generateNodelist,
     runPreflight,
+    sendReconRequest,
     addMember,
     removeMember,
     updateMember,
