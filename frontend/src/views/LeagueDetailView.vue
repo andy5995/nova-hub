@@ -35,6 +35,8 @@ const editHubRoutesMail = ref(true)
 // BRE and FE: the hub's game asks every board for a Recon Update on a timer.
 const editReconRequest = ref(false)
 const editReconHours = ref(6)
+// Immortal Barons: the roster marks the hub's board RELAY (#243).
+const editHubRelay = ref(false)
 const deleteConfirmInput = ref('')
 const selectedClientId = ref<number | null>(null)
 const newBbsIndex = ref('')
@@ -47,6 +49,12 @@ const editMemberFtnAddressId = ref<number | null>(null)
 const editMemberBoardKey = ref('')
 // Immortal Barons: no FTN address needed, and each board has a signing key
 const isImmortalBarons = computed(() => leaguesStore.currentLeague?.game_type === 'I')
+// IB: realms played on the hub's own board, which RELAY shuts out (#243).
+const hubPlayers = computed(() => leaguesStore.currentLeague?.ib_hub_players ?? [])
+const hubPlayersText = computed(() => {
+  const n = hubPlayers.value.length
+  return `${n} realm${n === 1 ? '' : 's'} (${hubPlayers.value.join(', ')})`
+})
 
 function hoursLabel(minutes: number): string {
   const h = minutes / 60
@@ -200,6 +208,7 @@ function openEditModal() {
     editHubRoutesMail.value = leaguesStore.currentLeague.hub_routes_mail !== false
     editReconRequest.value = leaguesStore.currentLeague.recon_request === true
     editReconHours.value = (leaguesStore.currentLeague.recon_request_minutes ?? 360) / 60
+    editHubRelay.value = leaguesStore.currentLeague.ib_hub_relay === true
     leaguesStore.clearError()
     showEditModal.value = true
   }
@@ -211,7 +220,7 @@ async function handleEdit() {
     description: editDescription.value,
     hub_fidonet_address: editHubFidonet.value,
     hub_routes_mail: editHubRoutesMail.value,
-    ...(isImmortalBarons.value ? {} : {
+    ...(isImmortalBarons.value ? { ib_hub_relay: editHubRelay.value } : {
       recon_request: editReconRequest.value,
       recon_request_minutes: Math.round(editReconHours.value * 60),
     }),
@@ -476,7 +485,28 @@ async function handleDelete() {
                     <span v-else class="badge badge-warning">Not set</span>
                   </dd>
                 </div>
-                <div class="info-item">
+                <div v-if="isImmortalBarons" class="info-item">
+                  <dt>Hub's Board</dt>
+                  <dd>
+                    <span class="font-mono">{{ leaguesStore.currentLeague.ib_hub_relay ? '1 RELAY' : '1' }}</span>
+                    <span class="text-muted">
+                      {{ leaguesStore.currentLeague.ib_hub_relay
+                        ? '(a relay: players see it only in Travel Times)'
+                        : '(listed to players as a planet)' }}
+                    </span>
+                    <div v-if="hubPlayers.length" class="alert alert-warning mt-2">
+                      <template v-if="leaguesStore.currentLeague.ib_hub_relay">
+                        The hub's board still has {{ hubPlayersText }}. As a relay it
+                        takes no realms, so they can no longer be played.
+                      </template>
+                      <template v-else>
+                        The hub's board has {{ hubPlayersText }}. Marking it a relay
+                        would stop them from being played.
+                      </template>
+                    </div>
+                  </dd>
+                </div>
+                <div v-else class="info-item">
                   <dt>Hub Routes Mail</dt>
                   <dd class="font-mono">{{ hubEntryLine }}</dd>
                 </div>
@@ -845,7 +875,23 @@ async function handleDelete() {
                   is empty, which leaves the existing nodelist in place.
                 </small>
               </div>
-              <div class="form-group">
+              <div v-if="isImmortalBarons" class="form-group">
+                <label class="checkbox-label">
+                  <input v-model="editHubRelay" type="checkbox" />
+                  <span>Mark the hub's board as a relay</span>
+                </label>
+                <small class="form-hint">
+                  Writes the hub's roster line as <code>1 RELAY</code>: a board with no
+                  players. Players then see it only in Travel Times, not in the planet
+                  list, scores or diplomacy, and it takes no realms. The league stays
+                  a mesh.
+                </small>
+                <div v-if="editHubRelay && hubPlayers.length" class="alert alert-warning mt-2">
+                  The hub's board has {{ hubPlayersText }}. As a relay they can no
+                  longer be played.
+                </div>
+              </div>
+              <div v-else class="form-group">
                 <label class="checkbox-label">
                   <input v-model="editHubRoutesMail" type="checkbox" />
                   <span>Hub routes mail for this league</span>
