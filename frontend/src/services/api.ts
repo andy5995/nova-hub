@@ -545,6 +545,9 @@ export const leaguesApi = {
   runPreflight: (leagueId: number) =>
     api.post<LeagueGame>(`/leagues/${leagueId}/preflight`),
 
+  sendReconRequest: (leagueId: number) =>
+    api.post<{ message: string }>(`/leagues/${leagueId}/recon-request`),
+
   updateMember: (leagueId: number, membershipId: number, data: {
     bbs_index?: number
     ftn_address_id?: number

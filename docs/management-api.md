@@ -2716,6 +2716,44 @@ Validation Error
 
 ---
 
+### POST `/management/api/v1/leagues/{league_id}/recon-request`
+
+**Send a Recon Request Now**
+
+BRE and FE only (admin only): have the hub's game ask every board for a
+Recon Update now, whether or not the league's timed request is on. It runs
+in the background as the timed one does, a REQUEST then a processing run,
+and leaves the timer's schedule (`recon_requested_at`) alone. The outcome
+is in the hub's log and the processing runs.
+
+**Returns:** 202 once queued; 400 for an IB league; 404 for an unknown
+league or one the hub has no game for; 409 when its game can't run or a
+request is already on its way
+
+#### Parameters
+
+**league_id**
+  - Type: `integer`
+  - Location: path *(required)*
+
+#### Responses
+
+#### 202
+
+Successful Response
+
+
+**Content-Type:** `application/json`
+
+#### 422
+
+Validation Error
+
+
+**Content-Type:** `application/json`
+
+---
+
 ### GET `/management/api/v1/leagues/{league_id}/scores`
 
 **League Scores**
