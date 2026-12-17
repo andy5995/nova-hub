@@ -44,7 +44,7 @@ def hub(monkeypatch):
     # Links are built from the request, whatever public_url the host config has.
     config_mod = importlib.import_module("backend.core.config")
     real = config_mod.get_config()
-    monkeypatch.setattr(real, "_raw", {**real._raw, "server": {}})
+    monkeypatch.setitem(real._raw, "server", {})
 
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False},
                            poolclass=StaticPool)

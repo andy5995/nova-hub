@@ -157,6 +157,10 @@ class Board:
     # board on the hub's build holds its packets too, which stops the lost-
     # forces timer of any attack sent to it (attack_trace's `paused`).
     protocol_held: bool = False
+    # What its protocol-held packets state: a board that updated ahead of the
+    # hub's game says its new version only in packets the hub cannot read yet.
+    held_version: Optional[str] = None
+    held_protocol: Optional[int] = None
     held: Dict[str, int] = field(default_factory=dict)   # reason -> files
     round_trip_days: Optional[float] = None
     round_trip_seen: Optional[dt.datetime] = None
@@ -303,6 +307,10 @@ def _read_held(game: HubGame, names: Dict[str, int], now: dt.datetime) -> None:
                 b.held[h.reason] = b.held.get(h.reason, 0) + 1
                 if h.reason == "protocol" and _protocol_hold_current(b, arrived):
                     b.protocol_held = True
+                    if isinstance(h.protocol, int) and h.protocol > (b.held_protocol or 0):
+                        b.held_protocol = h.protocol
+                    if h.version and version_key(h.version) > version_key(b.held_version):
+                        b.held_version = h.version
         game.held.append(h)
 
 

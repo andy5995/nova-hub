@@ -302,6 +302,20 @@ async function handleGenerateNodelist() {
   generatingNodelist.value = false
 }
 
+// Send a recon request now (#265), timer or no timer; the timer keeps its schedule.
+const sendingRecon = ref(false)
+const reconSent = ref<string | null>(null)
+const reconError = ref<string | null>(null)
+
+async function handleSendReconRequest() {
+  sendingRecon.value = true
+  reconSent.value = null
+  reconError.value = null
+  reconSent.value = await leaguesStore.sendReconRequest(leagueId.value)
+  if (!reconSent.value) reconError.value = leaguesStore.error
+  sendingRecon.value = false
+}
+
 // Run Preflight on the hub's game; its result replaces the game on the page.
 const preflightRunning = ref(false)
 const preflightError = ref<string | null>(null)
@@ -498,7 +512,16 @@ async function handleDelete() {
                 </div>
                 <div v-if="!isImmortalBarons" class="info-item">
                   <dt>Recon Request</dt>
-                  <dd>{{ reconRequestLine }}</dd>
+                  <dd>
+                    {{ reconRequestLine }}
+                    <button
+                      v-if="authStore.isAdmin"
+                      class="btn btn-secondary btn-sm nodelist-generate"
+                      :disabled="sendingRecon"
+                      title="Ask every board for a recon now. The timed request keeps its own schedule."
+                      @click="handleSendReconRequest"
+                    >{{ sendingRecon ? 'Sending…' : 'Send now' }}</button>
+                  </dd>
                 </div>
                 <div class="info-item">
                   <dt>Nodelist</dt>
@@ -542,6 +565,8 @@ async function handleDelete() {
               <p v-else-if="leaguesStore.currentLeague.coordinator_key_problem" class="form-hint mt-2">
                 {{ leaguesStore.currentLeague.coordinator_key_problem }}
               </p>
+              <div v-if="reconError" class="alert alert-error mt-2">{{ reconError }}</div>
+              <p v-else-if="reconSent" class="form-hint mt-2">{{ reconSent }}.</p>
               <div v-if="nodelistError" class="alert alert-error mt-2">{{ nodelistError }}</div>
               <div v-else-if="nodelistResult?.warnings.length" class="alert alert-warning mt-2">
                 <div v-if="nodelistResult.changed">Wrote {{ nodelistResult.filename }} ({{ nodelistResult.members }} members), but:</div>
